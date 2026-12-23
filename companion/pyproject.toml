@@ -1,0 +1,13 @@
+[project]
+name = "cyd-productivity-companion"
+version = "0.1.0"
+description = "Mac companion daemon for ESP32 CYD Productivity Dashboard (BLE + USB Serial)"
+requires-python = ">=3.10"
+dependencies = [
+    "bleak>=0.22.0",
+    "pyserial>=3.5",
+    "psutil>=5.9.0",
+]
+
+[project.scripts]
+cyd-companion = "daemon:main"

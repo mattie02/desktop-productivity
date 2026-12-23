@@ -1,0 +1,60 @@
+[
+  {
+    "id": 0,
+    "label": "Terminal",
+    "color": "#3B82F6",
+    "type": "app",
+    "value": "Terminal"
+  },
+  {
+    "id": 1,
+    "label": "New Claude",
+    "color": "#D97706",
+    "type": "shell",
+    "value": "osascript -e 'tell application \"Terminal\" to do script \"claude\"' -e 'tell application \"Terminal\" to activate'"
+  },
+  {
+    "id": 2,
+    "label": "New Codex",
+    "color": "#10B981",
+    "type": "shell",
+    "value": "osascript -e 'tell application \"Terminal\" to do script \"codex\"' -e 'tell application \"Terminal\" to activate'"
+  },
+  {
+    "id": 3,
+    "label": "Mute Mic",
+    "color": "#EF4444",
+    "type": "shell",
+    "value": "osascript -e 'set volume input volume 0'"
+  },
+  {
+    "id": 4,
+    "label": "Play/Pause",
+    "color": "#8B5CF6",
+    "type": "hotkey",
+    "value": "space",
+    "modifiers": ["command", "shift"]
+  },
+  {
+    "id": 5,
+    "label": "T3 Code",
+    "color": "#0EA5E9",
+    "type": "app",
+    "value": "T3 Code"
+  },
+  {
+    "id": 6,
+    "label": "Screenshot",
+    "color": "#EC4899",
+    "type": "hotkey",
+    "value": "4",
+    "modifiers": ["command", "shift"]
+  },
+  {
+    "id": 7,
+    "label": "Lock Mac",
+    "color": "#64748B",
+    "type": "shell",
+    "value": "pmset displaysleepnow"
+  }
+]

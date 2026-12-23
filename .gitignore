@@ -1,0 +1,20 @@
+# macOS
+.DS_Store
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# PlatformIO dependencies and build output
+.pio/
+
+# Local configuration and logs
+.env
+.env.*
+!.env.example
+*.log
