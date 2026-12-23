@@ -7,7 +7,7 @@ class MacrosPage : public Page {
 public:
     const char* title() const override { return "Macros"; }
 
-    void onDraw(TFT_eSPI& tft, const AppState& state) override {
+    void onDraw(TFT_eSprite& tft, const AppState& state) override {
         tft.fillRect(0, CONTENT_Y, SCREEN_W, CONTENT_H, COL_BG);
 
         const int cols = 2;
@@ -24,7 +24,8 @@ public:
 
             if (i < state.macroCount && state.macros[i].enabled) {
                 drawButton(tft, _btns[i], truncateStr(state.macros[i].label, 14),
-                           state.macros[i].color, COL_TEXT, 2, COL_BORDER);
+                           COL_SURFACE2, COL_TEXT, 2, state.macros[i].color);
+                tft.fillRect(_btns[i].x + 3, _btns[i].y + 6, 3, _btns[i].h - 12, state.macros[i].color);
             } else {
                 drawButton(tft, _btns[i], "---", COL_SURFACE, COL_MUTED, 2, COL_BORDER);
             }

@@ -39,25 +39,66 @@ inline String truncateStr(const String& s, int maxLen) {
     return s.substring(0, maxLen - 2) + "..";
 }
 
-inline void drawCard(TFT_eSPI& tft, Rect r, uint16_t bg = COL_SURFACE, uint16_t border = COL_BORDER) {
-    tft.fillRoundRect(r.x, r.y, r.w, r.h, 6, bg);
-    tft.drawRoundRect(r.x, r.y, r.w, r.h, 6, border);
+inline void drawCard(TFT_eSprite& tft, Rect r, uint16_t bg = COL_SURFACE, uint16_t border = COL_BORDER) {
+    tft.fillRect(r.x, r.y, r.w, r.h, bg);
+    tft.drawRect(r.x, r.y, r.w, r.h, border);
+    tft.drawFastHLine(r.x + 2, r.y + 2, 16, COL_TEXT);
+    tft.drawFastHLine(r.x + r.w - 18, r.y + r.h - 3, 16, border);
 }
 
-inline void drawButton(TFT_eSPI& tft, Rect r, const String& label, uint16_t bg, uint16_t fg = COL_TEXT, uint8_t font = 2, uint16_t border = COL_BORDER) {
-    tft.fillRoundRect(r.x, r.y, r.w, r.h, 5, bg);
-    if (border != bg) {
-        tft.drawRoundRect(r.x, r.y, r.w, r.h, 5, border);
-    }
+inline void drawButton(TFT_eSprite& tft, Rect r, const String& label, uint16_t bg, uint16_t fg = COL_TEXT, uint8_t font = 2, uint16_t border = COL_BORDER) {
+    const int cut = 5;
+    tft.fillRect(r.x, r.y, r.w - cut, r.h, bg);
+    tft.fillRect(r.x, r.y, r.w, r.h - cut, bg);
+    tft.fillTriangle(r.x + r.w - cut - 1, r.y + r.h - cut - 1,
+                     r.x + r.w - 1, r.y + r.h - cut - 1,
+                     r.x + r.w - cut - 1, r.y + r.h - 1, bg);
+    tft.drawFastHLine(r.x, r.y, r.w, border);
+    tft.drawFastVLine(r.x, r.y, r.h, border);
+    tft.drawFastHLine(r.x, r.y + r.h - 1, r.w - cut, border);
+    tft.drawFastVLine(r.x + r.w - 1, r.y, r.h - cut, border);
+    tft.drawLine(r.x + r.w - cut - 1, r.y + r.h - 1, r.x + r.w - 1, r.y + r.h - cut - 1, border);
+    tft.drawFastHLine(r.x + 2, r.y + 2, r.w - 5, COL_MUTED);
+    String legend = label;
+    legend.toUpperCase();
     tft.setTextColor(fg, bg);
     tft.setTextDatum(MC_DATUM);
-    tft.drawString(label, r.x + r.w / 2, r.y + r.h / 2, font);
+    tft.drawString(legend, r.x + r.w / 2, r.y + r.h / 2, font);
     tft.setTextDatum(TL_DATUM);
 }
 
-inline void drawHeader(TFT_eSPI& tft, const AppState& state) {
+inline void drawTapeReel(TFT_eSprite& tft, int x, int y, int radius, uint16_t color) {
+    tft.drawCircle(x, y, radius, color);
+    tft.drawCircle(x, y, radius - 3, COL_BORDER);
+    tft.drawLine(x - radius + 3, y, x + radius - 3, y, color);
+    tft.drawLine(x, y - radius + 3, x, y + radius - 3, color);
+    tft.fillCircle(x, y, 3, COL_SURFACE);
+    tft.drawCircle(x, y, 3, color);
+}
+
+inline void drawSegmentMeter(TFT_eSprite& tft, int x, int y, int width, int height, int filled, uint16_t color) {
+    tft.fillRect(x, y, width, height, COL_SURFACE);
+    for (int offset = 0; offset < width; offset += 8) {
+        int segmentWidth = min(6, width - offset);
+        tft.fillRect(x + offset, y, segmentWidth, height, COL_SURFACE2);
+        int lit = constrain(filled - offset, 0, segmentWidth);
+        if (lit > 0) tft.fillRect(x + offset, y, lit, height, color);
+    }
+}
+
+inline void drawHeaderTimer(TFT_eSprite& tft, const AppState& state) {
+    tft.fillRect(184, 0, 65, HEADER_H - 1, COL_SURFACE2);
+    if (state.pomo.running) {
+        uint16_t pCol = (state.pomo.mode == PomoMode::WORK) ? COL_YELLOW : COL_CODEX;
+        tft.setTextColor(pCol, COL_SURFACE2);
+        tft.drawString(formatTimer(state.pomo.remainingSec), 188, 5, 2);
+    }
+}
+
+inline void drawHeader(TFT_eSprite& tft, const AppState& state) {
     tft.fillRect(0, 0, SCREEN_W, HEADER_H, COL_SURFACE2);
-    tft.drawFastHLine(0, HEADER_H - 1, SCREEN_W, COL_BORDER);
+    tft.drawFastHLine(0, HEADER_H - 1, SCREEN_W, COL_TEXT);
+    tft.fillRect(0, 0, 3, HEADER_H - 1, COL_YELLOW);
 
     // Connection pill
     uint16_t connCol = COL_RED;
@@ -79,12 +120,7 @@ inline void drawHeader(TFT_eSPI& tft, const AppState& state) {
     tft.setTextColor(COL_MUTED, COL_SURFACE2);
     tft.drawString(agentBuf, 82, 5, 2);
 
-    // Mini Pomodoro if running
-    if (state.pomo.running) {
-        uint16_t pCol = (state.pomo.mode == PomoMode::WORK) ? COL_RED : COL_GREEN;
-        tft.setTextColor(pCol, COL_SURFACE2);
-        tft.drawString(formatTimer(state.pomo.remainingSec), 188, 5, 2);
-    }
+    drawHeaderTimer(tft, state);
 
     // Time on right
     tft.setTextColor(COL_TEXT, COL_SURFACE2);
@@ -93,7 +129,7 @@ inline void drawHeader(TFT_eSPI& tft, const AppState& state) {
     tft.setTextDatum(TL_DATUM);
 }
 
-inline void drawTabBar(TFT_eSPI& tft, const char* titles[], int count, int activeIdx) {
+inline void drawTabBar(TFT_eSprite& tft, const char* titles[], int count, int activeIdx) {
     int y = SCREEN_H - TABBAR_H;
     tft.fillRect(0, y, SCREEN_W, TABBAR_H, COL_SURFACE2);
     tft.drawFastHLine(0, y, SCREEN_W, COL_BORDER);
@@ -102,11 +138,11 @@ inline void drawTabBar(TFT_eSPI& tft, const char* titles[], int count, int activ
     for (int i = 0; i < count; i++) {
         int tx = i * tabW;
         bool active = (i == activeIdx);
-        uint16_t bg = active ? COL_SURFACE : COL_SURFACE2;
-        uint16_t fg = active ? COL_TEXT : COL_MUTED;
+        uint16_t bg = active ? COL_TEXT : COL_SURFACE2;
+        uint16_t fg = active ? COL_BG : COL_MUTED;
         if (active) {
             tft.fillRect(tx + 2, y + 2, tabW - 4, TABBAR_H - 4, bg);
-            tft.fillRect(tx + 6, y + 2, tabW - 12, 2, COL_CODEX);
+            tft.fillRect(tx + 6, y + 2, tabW - 12, 2, COL_RED);
         }
         tft.setTextColor(fg, bg);
         tft.setTextDatum(MC_DATUM);
@@ -115,7 +151,7 @@ inline void drawTabBar(TFT_eSPI& tft, const char* titles[], int count, int activ
     tft.setTextDatum(TL_DATUM);
 }
 
-inline void drawToast(TFT_eSPI& tft, const ToastState& toast) {
+inline void drawToast(TFT_eSprite& tft, const ToastState& toast) {
     if (!toast.active) return;
     Rect r = {20, CONTENT_Y + 8, SCREEN_W - 40, 44};
     uint16_t accent = COL_CODEX;
@@ -123,8 +159,8 @@ inline void drawToast(TFT_eSPI& tft, const ToastState& toast) {
     else if (toast.level == "error") accent = COL_RED;
     else if (toast.level == "ok") accent = COL_GREEN;
 
-    tft.fillRoundRect(r.x, r.y, r.w, r.h, 6, COL_SURFACE2);
-    tft.drawRoundRect(r.x, r.y, r.w, r.h, 6, accent);
+    tft.fillRect(r.x, r.y, r.w, r.h, COL_SURFACE2);
+    tft.drawRect(r.x, r.y, r.w, r.h, accent);
     tft.fillRect(r.x + 2, r.y + 4, 4, r.h - 8, accent);
 
     tft.setTextColor(COL_TEXT, COL_SURFACE2);

@@ -10,6 +10,7 @@ static std::vector<String> bleRxQueue;
 static String bleRxBuf;
 static volatile bool bleClientConnected = false;
 static volatile bool bleJustConnected = false;
+static volatile bool bleStopping = false;
 
 class ServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* s, NimBLEConnInfo& connInfo) override {
@@ -19,7 +20,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     }
     void onDisconnect(NimBLEServer* s, NimBLEConnInfo& connInfo, int reason) override {
         bleClientConnected = false;
-        NimBLEDevice::startAdvertising();
+        if (!bleStopping) NimBLEDevice::startAdvertising();
     }
 };
 
@@ -45,6 +46,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
 };
 
 void TransportManager::begin(MessageHandler handler) {
+    bleStopping = false;
     _handler = handler;
 
     NimBLEDevice::init(BLE_DEVICE_NAME);
@@ -113,6 +115,13 @@ void TransportManager::loop() {
     if (_usbActive && (millis() - _lastUsbRxMs > 15000)) {
         _usbActive = false;
     }
+}
+
+void TransportManager::end() {
+    bleStopping = true;
+    NimBLEDevice::deinit(true);
+    _bleConnected = false;
+    _usbActive = false;
 }
 
 void TransportManager::processLine(const String& line) {

@@ -68,6 +68,8 @@ struct AppState {
 
     bool dirtyHeader = true;
     bool dirtyContent = true;
+    bool dirtyTimer = false;
+    bool sleepPrompt = false;
 
     void initDefaults() {
         const char* defaultLabels[4] = {"Terminal", "New Claude", "New Codex", "Lock Mac"};

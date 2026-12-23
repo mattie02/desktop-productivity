@@ -1,0 +1,22 @@
+DESKTOP PRODUCTIVITY — INTEL MAC
+
+Drag Desktop Productivity to Applications, then launch it there.
+The app bundles its companion runtime. Python, uv, and Terminal are not needed.
+
+The SwiftUI interface targets macOS 13 or later. This build is tested on
+macOS 26 Intel; older macOS versions need separate compatibility testing.
+
+Allow Bluetooth access when prompted. Macro hotkeys need Accessibility access;
+Terminal actions need Automation access. Links are in the Connection screen.
+
+The app stays in the menu bar when its window closes. Quit from the menu bar
+or app menu to stop the companion.
+
+This development build is ad-hoc signed and is not Apple-notarized. macOS may
+require approval in System Settings > Privacy & Security after an attempted
+launch. Public distribution needs a Developer ID signature and notarization.
+
+Macro configuration: ~/.config/cyd-productivity/macros.json
+Existing CLI configuration carries over to the app.
+
+Hardware firmware is installed separately; this DMG contains the Mac app only.

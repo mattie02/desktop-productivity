@@ -10,16 +10,16 @@ public:
 
     const char* title() const override { return _title; }
 
-    void onDraw(TFT_eSPI& tft, const AppState& state) override {
+    void onDraw(TFT_eSprite& tft, const AppState& state) override {
         tft.fillRect(0, CONTENT_Y, SCREEN_W, CONTENT_H, COL_BG);
 
         const AgentSummary& summary = _isClaude ? state.claude : state.codex;
 
         // Top summary & action bar
         tft.setTextColor(_accent, COL_BG);
-        tft.drawString(String(_title) + " (" + String(summary.activeCount) + " active)", 10, CONTENT_Y + 8, 2);
+        tft.drawString(String(_title), 10, CONTENT_Y + 5, 2);
         tft.setTextColor(COL_MUTED, COL_BG);
-        tft.drawString("Tok: " + formatTokens(summary.tokensToday), 140, CONTENT_Y + 8, 2);
+        tft.drawString(String(summary.activeCount) + " ACTIVE / " + formatTokens(summary.tokensToday) + " TOK", 10, CONTENT_Y + 26, 1);
 
         _newBtn = {216, CONTENT_Y + 4, 48, 24};
         _syncBtn = {268, CONTENT_Y + 4, 44, 24};
@@ -38,8 +38,8 @@ public:
         }
 
         int visible = min(summary.sessionCount, 3);
-        int rowY = CONTENT_Y + 34;
-        int rowH = 46;
+        int rowY = CONTENT_Y + 40;
+        int rowH = 44;
         for (int i = 0; i < visible; i++) {
             const AgentSession& s = summary.sessions[i];
             Rect row = {8, rowY, SCREEN_W - 16, rowH};
@@ -57,7 +57,7 @@ public:
             tft.setTextColor(COL_MUTED, COL_SURFACE);
             String sub = s.status + "  " + formatTokens(s.tokens);
             if (s.extra.length() > 0) sub += " " + truncateStr(s.extra, 8);
-            tft.drawString(sub, row.x + 22, row.y + 25, 2);
+            tft.drawString(truncateStr(sub, 26), row.x + 22, row.y + 25, 1);
 
             // Focus & Stop buttons
             _focusBtns[i] = {row.x + row.w - 102, row.y + 8, 48, 30};

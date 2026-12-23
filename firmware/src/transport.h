@@ -9,6 +9,7 @@ using MessageHandler = std::function<void(const JsonDocument& doc)>;
 class TransportManager {
 public:
     void begin(MessageHandler handler);
+    void end();
     void loop();
 
     void sendJson(const JsonDocument& doc);

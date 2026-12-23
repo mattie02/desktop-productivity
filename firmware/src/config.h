@@ -3,7 +3,7 @@
 #include <Arduino.h>
 
 // Firmware metadata
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.1.0"
 #ifdef BOARD_ES3C28P
 #define BOARD_NAME "ES3C28P-S3"
 #else
@@ -58,16 +58,16 @@ constexpr int LED_B_PIN = 17;
 constexpr int LDR_PIN = 34;
 #endif
 
-// Modern dark theme (RGB565)
-constexpr uint16_t COL_BG        = 0x0841; // Deep slate #080A0C
-constexpr uint16_t COL_SURFACE   = 0x18E3; // Card bg #181C1F
-constexpr uint16_t COL_SURFACE2  = 0x2145; // Elevated bg
-constexpr uint16_t COL_BORDER    = 0x31A6; // Subtle border
-constexpr uint16_t COL_TEXT      = 0xFFFF; // White
-constexpr uint16_t COL_MUTED     = 0x9CD3; // Muted gray
-constexpr uint16_t COL_CLAUDE    = 0xEA64; // Warm amber/orange
-constexpr uint16_t COL_CODEX     = 0x3C5F; // Electric blue
-constexpr uint16_t COL_GREEN     = 0x2668; // Emerald green
-constexpr uint16_t COL_RED       = 0xE227; // Coral red
-constexpr uint16_t COL_YELLOW    = 0xFE40; // Amber yellow
-constexpr uint16_t COL_PURPLE    = 0x9B5F; // Soft purple
+// Cassette console palette (RGB565)
+constexpr uint16_t COL_BG       = 0x10C3; // Charcoal housing
+constexpr uint16_t COL_SURFACE  = 0x1944; // Petrol display well
+constexpr uint16_t COL_SURFACE2 = 0x29C6; // Raised key face
+constexpr uint16_t COL_BORDER   = 0x84D1; // Panel keyline
+constexpr uint16_t COL_TEXT     = 0xF717; // Warm phosphor / cream
+constexpr uint16_t COL_MUTED    = 0xA594; // Muted printed legends
+constexpr uint16_t COL_CLAUDE   = 0xED87; // Channel A amber
+constexpr uint16_t COL_CODEX    = 0x44F2; // Channel B teal
+constexpr uint16_t COL_GREEN    = 0x2B6C; // Dark teal controls
+constexpr uint16_t COL_RED      = 0xCA65; // Burnt orange warning
+constexpr uint16_t COL_YELLOW   = 0xED87; // Amber transport key
+constexpr uint16_t COL_PURPLE   = 0x63F0; // Steel blue auxiliary

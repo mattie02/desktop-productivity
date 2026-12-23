@@ -3,6 +3,9 @@
 #include <TFT_eSPI.h>
 #ifdef BOARD_ES3C28P
 #include <Wire.h>
+#include <Preferences.h>
+#include <cmath>
+#include "ips_init.h"
 #else
 #include <XPT2046_Touchscreen.h>
 #endif
@@ -13,12 +16,14 @@
 #include "transport.h"
 #include "ui_common.h"
 #include "page.h"
+#include "power.h"
 #include "pages/page_home.h"
 #include "pages/page_sessions.h"
 #include "pages/page_pomodoro.h"
 #include "pages/page_macros.h"
 
 TFT_eSPI tft = TFT_eSPI();
+TFT_eSprite canvas(&tft);
 #ifndef BOARD_ES3C28P
 SPIClass touchSPI(VSPI);
 XPT2046_Touchscreen ts(CYD_TOUCH_CS, CYD_TOUCH_IRQ);
@@ -26,6 +31,7 @@ XPT2046_Touchscreen ts(CYD_TOUCH_CS, CYD_TOUCH_IRQ);
 
 AppState appState;
 TransportManager transport;
+PowerManager power;
 
 constexpr int PAGE_COUNT = 5;
 int activeTab = 0;
@@ -54,6 +60,34 @@ void setRgbLed(bool r, bool g, bool b) {
 }
 
 #ifdef BOARD_ES3C28P
+// Reuse the board's existing, measured TAPE calibration without rewriting it.
+// Its NVS partition remains at the same offset when updating the firmware.
+float touchMapping[6] = {0, -1, 319, 1, 0, 0};
+
+void loadTouchCalibration() {
+    Preferences settings;
+    if (!settings.begin("tape-touch", true)) return;
+    if (settings.getUInt("version", 0) == 1) {
+        float candidate[6];
+        const char* keys[] = {"a", "b", "c", "d", "e", "f"};
+        bool valid = true;
+        for (int i = 0; i < 6; ++i) {
+            candidate[i] = settings.getFloat(keys[i], touchMapping[i]);
+            valid = valid && std::isfinite(candidate[i]);
+        }
+        float determinant = candidate[0] * candidate[4] - candidate[1] * candidate[3];
+        valid = valid && fabsf(determinant) > 0.000001f;
+        valid = valid && fabsf(candidate[0]) < 50 && fabsf(candidate[1]) < 50;
+        valid = valid && fabsf(candidate[3]) < 50 && fabsf(candidate[4]) < 50;
+        valid = valid && fabsf(candidate[2]) < 10000 && fabsf(candidate[5]) < 10000;
+        if (valid) {
+            for (int i = 0; i < 6; ++i) touchMapping[i] = candidate[i];
+            Serial.println("[touch] loaded saved ES3C28P calibration");
+        }
+    }
+    settings.end();
+}
+
 bool readFt6336Touch(int& tx, int& ty) {
     Wire.beginTransmission(FT6336_ADDR);
     Wire.write(0x02);
@@ -68,14 +102,13 @@ bool readFt6336Touch(int& tx, int& ty) {
     uint8_t xl = Wire.read();
     uint8_t yh = Wire.read();
     uint8_t yl = Wire.read();
-    if (touches == 0 || touches > 2) {
+    if (touches == 0 || touches > 2 || ((xh >> 6) & 3) == 1) {
         return false;
     }
     int rx = ((xh & 0x0F) << 8) | xl;
     int ry = ((yh & 0x0F) << 8) | yl;
-    // Map portrait (240x320) to landscape rotation 1 (320x240)
-    tx = constrain(ry, 0, SCREEN_W - 1);
-    ty = constrain((SCREEN_H - 1) - rx, 0, SCREEN_H - 1);
+    tx = constrain((int)lroundf(touchMapping[0] * rx + touchMapping[1] * ry + touchMapping[2]), 0, SCREEN_W - 1);
+    ty = constrain((int)lroundf(touchMapping[3] * rx + touchMapping[4] * ry + touchMapping[5]), 0, SCREEN_H - 1);
     return true;
 }
 #endif
@@ -113,6 +146,18 @@ void parseAgentSummary(JsonObjectConst obj, AgentSummary& out) {
     }
 }
 
+void sendTimerStatus() {
+    JsonDocument doc;
+    doc["type"] = "pomo_status";
+    doc["mode"] = appState.pomo.mode == PomoMode::WORK ? "work" :
+                  appState.pomo.mode == PomoMode::SHORT_BREAK ? "short_break" : "long_break";
+    doc["running"] = appState.pomo.running;
+    doc["remaining"] = appState.pomo.remainingSec;
+    doc["total"] = appState.pomo.totalSec;
+    doc["completed"] = appState.pomo.completedCount;
+    transport.sendJson(doc);
+}
+
 void handleMessage(const JsonDocument& doc) {
     const char* type = doc["type"] | "";
 
@@ -141,7 +186,21 @@ void handleMessage(const JsonDocument& doc) {
         }
         appState.lastSyncMs = millis();
         appState.dirtyHeader = true;
-        appState.dirtyContent = true;
+        // Agent snapshots do not change the standalone timer page.
+        if (activeTab != 3) appState.dirtyContent = true;
+        // Allow the companion and hardware checks to distinguish an open port
+        // from a dashboard update that this firmware actually accepted.
+        JsonDocument ack;
+        ack["type"] = "state_ack";
+        ack["fw"] = FW_VERSION;
+        ack["board"] = BOARD_NAME;
+        ack["claude_sessions"] = appState.claude.sessionCount;
+        ack["codex_sessions"] = appState.codex.sessionCount;
+        ack["macros"] = appState.macroCount;
+        transport.sendJson(ack);
+        sendTimerStatus();
+    } else if (strcmp(type, "ping") == 0) {
+        transport.sendHello();
     } else if (strcmp(type, "toast") == 0) {
         appState.toast.active = true;
         appState.toast.title = doc["title"] | "Notice";
@@ -174,13 +233,22 @@ void switchTab(int idx) {
     if (idx < 0 || idx >= PAGE_COUNT || idx == activeTab) return;
     activeTab = idx;
     pages[activeTab]->onEnter(appState);
-    drawTabBar(tft, tabTitles, PAGE_COUNT, activeTab);
+    drawTabBar(canvas, tabTitles, PAGE_COUNT, activeTab);
+    canvas.pushSprite(0, SCREEN_H - TABBAR_H, 0, SCREEN_H - TABBAR_H, SCREEN_W, TABBAR_H);
     appState.dirtyContent = true;
 }
 
 void setup() {
+    power.begin();
+#ifdef BOARD_ES3C28P
+    Serial.setRxBufferSize(16384);
+    Serial.setTxBufferSize(1024);
+    // The onboard speaker amplifier is active LOW; keep it muted.
+    digitalWrite(1, HIGH);
+    pinMode(1, OUTPUT);
+#endif
     Serial.begin(115200);
-    delay(100);
+    delay(1200);
 
 #ifndef BOARD_ES3C28P
     pinMode(LED_R_PIN, OUTPUT);
@@ -195,19 +263,39 @@ void setup() {
 
     // Display init (Landscape)
     tft.init();
+#ifdef BOARD_ES3C28P
+    initIPS(tft);
+#endif
     tft.setRotation(1);
+#ifdef BOARD_ES3C28P
+    tft.writecommand(0x36);
+    tft.writedata(0x68);
+#endif
     tft.fillScreen(COL_BG);
+    canvas.setColorDepth(16);
+    if (!canvas.createSprite(SCREEN_W, SCREEN_H)) {
+        // A smaller framebuffer also supports the original ESP32 without PSRAM.
+        canvas.setColorDepth(8);
+        if (!canvas.createSprite(SCREEN_W, SCREEN_H)) {
+            Serial.println("[display] framebuffer allocation failed");
+            while (true) delay(1000);
+        }
+    }
+    canvas.fillSprite(COL_BG);
+    Serial.printf("[display] buffered rendering: %d-bit, PSRAM=%u bytes\n", canvas.getColorDepth(), ESP.getPsramSize());
 
 #ifdef BOARD_ES3C28P
     // FT6336G capacitive touch init on I2C
     pinMode(TP_RST, OUTPUT);
     digitalWrite(TP_RST, LOW);
-    delay(10);
+    delay(20);
     digitalWrite(TP_RST, HIGH);
-    delay(100);
+    delay(200);
     pinMode(TP_INT, INPUT_PULLUP);
     Wire.begin(TP_SDA, TP_SCL);
-    Wire.setClock(400000);
+    Wire.setClock(100000);
+    Wire.setTimeOut(100);
+    loadTouchCalibration();
 #else
     // Touch init on VSPI
     touchSPI.begin(CYD_TOUCH_CLK, CYD_TOUCH_MISO, CYD_TOUCH_MOSI, CYD_TOUCH_CS);
@@ -216,13 +304,15 @@ void setup() {
 #endif
 
     appState.initDefaults();
+    power.restoreTimer(appState);
     transport.begin(handleMessage);
     transport.sendHello();
     Serial.println("[boot] ready: " BOARD_NAME " ble=" BLE_DEVICE_NAME);
 
-    drawHeader(tft, appState);
-    pages[activeTab]->onDraw(tft, appState);
-    drawTabBar(tft, tabTitles, PAGE_COUNT, activeTab);
+    drawHeader(canvas, appState);
+    pages[activeTab]->onDraw(canvas, appState);
+    drawTabBar(canvas, tabTitles, PAGE_COUNT, activeTab);
+    canvas.pushSprite(0, 0);
     appState.dirtyHeader = false;
     appState.dirtyContent = false;
 
@@ -243,14 +333,12 @@ void loop() {
 
     // Pomodoro 1-second tick
     unsigned long now = millis();
+    power.tick(appState);
     if (appState.pomo.running && (now - appState.pomo.lastTickMs >= 1000)) {
         appState.pomo.lastTickMs += 1000;
         if (appState.pomo.remainingSec > 0) {
             appState.pomo.remainingSec--;
-            appState.dirtyHeader = true;
-            if (activeTab == 0 || activeTab == 3) {
-                appState.dirtyContent = true;
-            }
+            appState.dirtyTimer = true;
         }
         if (appState.pomo.remainingSec <= 0) {
             PomodoroPage::advancePhase(appState, transport, true);
@@ -280,9 +368,13 @@ void loop() {
     if (now - lastTouchMs > 220) {
         int tx = 0;
         int ty = 0;
-        if (readFt6336Touch(tx, ty)) {
+        bool touched = readFt6336Touch(tx, ty);
+        power.noteTouch(touched);
+        if (touched) {
             lastTouchMs = now;
-            if (ty >= SCREEN_H - TABBAR_H) {
+            if (appState.sleepPrompt) {
+                power.touch(tx, ty, appState, tft, transport);
+            } else if (ty >= SCREEN_H - TABBAR_H) {
                 int tabIdx = tx / (SCREEN_W / PAGE_COUNT);
                 switchTab(constrain(tabIdx, 0, PAGE_COUNT - 1));
             } else if (ty >= CONTENT_Y) {
@@ -291,7 +383,9 @@ void loop() {
         }
     }
 #else
-    if (ts.tirqTouched() && ts.touched() && (now - lastTouchMs > 220)) {
+    bool touched = ts.tirqTouched() && ts.touched();
+    power.noteTouch(touched);
+    if (touched && (now - lastTouchMs > 220)) {
         TS_Point p = ts.getPoint();
         int tx = map(p.x, TOUCH_MIN_X, TOUCH_MAX_X, 0, SCREEN_W);
         int ty = map(p.y, TOUCH_MIN_Y, TOUCH_MAX_Y, 0, SCREEN_H);
@@ -299,7 +393,9 @@ void loop() {
         ty = constrain(ty, 0, SCREEN_H - 1);
         lastTouchMs = now;
 
-        if (ty >= SCREEN_H - TABBAR_H) {
+        if (appState.sleepPrompt) {
+            power.touch(tx, ty, appState, tft, transport);
+        } else if (ty >= SCREEN_H - TABBAR_H) {
             int tabIdx = tx / (SCREEN_W / PAGE_COUNT);
             switchTab(constrain(tabIdx, 0, PAGE_COUNT - 1));
         } else if (ty >= CONTENT_Y) {
@@ -308,17 +404,43 @@ void loop() {
     }
 #endif
 
-    // Redraw dirty regions
+    // The display owns the timer; publish its real state to the Mac UI.
+    static bool publishedTimer = false;
+    static PomoState lastPublishedTimer;
+    const PomoState& pomo = appState.pomo;
+    if (!publishedTimer || pomo.mode != lastPublishedTimer.mode ||
+        pomo.running != lastPublishedTimer.running || pomo.remainingSec != lastPublishedTimer.remainingSec ||
+        pomo.totalSec != lastPublishedTimer.totalSec || pomo.completedCount != lastPublishedTimer.completedCount) {
+        sendTimerStatus();
+        lastPublishedTimer = pomo;
+        publishedTimer = true;
+    }
+
+    // Compose in RAM, then transfer only finished regions to the display.
+    bool redrewHeader = appState.dirtyHeader;
+    bool redrewContent = appState.dirtyContent;
     if (appState.dirtyHeader) {
-        drawHeader(tft, appState);
+        drawHeader(canvas, appState);
+        canvas.pushSprite(0, 0, 0, 0, SCREEN_W, HEADER_H);
         appState.dirtyHeader = false;
     }
     if (appState.dirtyContent) {
-        pages[activeTab]->onDraw(tft, appState);
-        if (appState.toast.active) {
-            drawToast(tft, appState.toast);
+        pages[activeTab]->onDraw(canvas, appState);
+        if (appState.sleepPrompt) {
+            power.draw(canvas);
+        } else if (appState.toast.active) {
+            drawToast(canvas, appState.toast);
         }
+        canvas.pushSprite(0, CONTENT_Y, 0, CONTENT_Y, SCREEN_W, CONTENT_H);
         appState.dirtyContent = false;
+    }
+    if (appState.dirtyTimer) {
+        if (!redrewHeader) {
+            drawHeaderTimer(canvas, appState);
+            canvas.pushSprite(184, 0, 184, 0, 65, HEADER_H - 1);
+        }
+        if (!redrewContent && !appState.sleepPrompt) pages[activeTab]->onTick(canvas, appState, transport);
+        appState.dirtyTimer = false;
     }
 
     delay(10);

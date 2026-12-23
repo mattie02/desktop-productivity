@@ -76,12 +76,18 @@ class DualTransport:
             tasks.append(asyncio.create_task(self._serial_loop()))
         await asyncio.gather(*tasks)
 
-    async def _dispatch_line(self, line: str) -> None:
+    async def _dispatch_line(self, line: str, source: str = "") -> None:
         line = line.strip()
         if not line:
             return
         try:
             doc = json.loads(line)
+            if not isinstance(doc, dict):
+                return
+            # Firmware broadcasts events on both links. Prefer BLE inbound too,
+            # otherwise one tap can execute a macro or session action twice.
+            if source == "usb" and self.ble_connected:
+                return
             await self._on_message(doc)
         except json.JSONDecodeError:
             log.debug("Non-JSON line from CYD: %s", line)
@@ -163,7 +169,7 @@ class DualTransport:
                     self._serial_buf += chunk
                     while "\n" in self._serial_buf:
                         line, self._serial_buf = self._serial_buf.split("\n", 1)
-                        await self._dispatch_line(line)
+                        await self._dispatch_line(line, source="usb")
                 await asyncio.sleep(0.05)
             except Exception as e:
                 log.warning("USB Serial read error: %s", e)

@@ -6,6 +6,9 @@ A modular, expandable productivity dashboard for the **ESP32 Cheap Yellow Displa
 
 ## Features
 
+- **Device Sleep**: Hold BOOT for two seconds, release it, and confirm Sleep.
+  The display and Bluetooth switch off; press BOOT to wake with the timer paused.
+
 - **Home Dashboard**: Live overview of active Claude & Codex sessions, daily token counts, mini Pomodoro timer, and quick sync/macro shortcuts.
 - **Claude & Codex Session Managers**: Tracks local CLI sessions (`~/.claude`, `~/.codex`), token usage, and active status, with one-tap **Go** (focus terminal), **Stop** (send `SIGINT`), **+New** (launch session), and **Sync**.
 - **Pomodoro Timer**: Standalone or Mac-synced 25m Work / 5m Break / 15m Long Break timer with progress bar, completed counter, RGB LED alerts, and macOS desktop notifications.
@@ -13,11 +16,28 @@ A modular, expandable productivity dashboard for the **ESP32 Cheap Yellow Displa
 
 ## Quick Start
 
+For the native Intel Mac app and DMG build, see [macos/README.md](macos/README.md).
+The app bundles the companion runtime and provides a dashboard, macro editor,
+connection settings, and menu bar controls.
+
 ### 1. Flash the ESP32 CYD Firmware
 ```bash
 cd firmware
 pio run -t upload
 ```
+
+For the Hosyond / LCDWIKI **ES3C28P ESP32-S3** capacitive-touch board, select its
+environment explicitly:
+
+```bash
+cd firmware
+pio run -e es3c28p -t upload --upload-port /dev/cu.usbmodem14401
+```
+
+Close companion apps and serial monitors before uploading. The S3 firmware uses
+the board's IPS initialization and reuses an existing `tape-touch` calibration
+when available. A normal upload preserves the NVS partition. The speaker remains
+muted; this firmware currently uses RGB alerts.
 
 ### 2. Run the Mac Companion
 ```bash

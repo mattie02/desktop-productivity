@@ -12,9 +12,14 @@ __pycache__/
 
 # PlatformIO dependencies and build output
 .pio/
+firmware/.backups/
 
 # Local configuration and logs
 .env
 .env.*
 !.env.example
 *.log
+
+# Native macOS build products
+macos/.build/
+dist/

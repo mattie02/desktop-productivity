@@ -7,7 +7,7 @@ class PomodoroPage : public Page {
 public:
     const char* title() const override { return "Pomo"; }
 
-    void onDraw(TFT_eSPI& tft, const AppState& state) override {
+    void onDraw(TFT_eSprite& tft, const AppState& state) override {
         tft.fillRect(0, CONTENT_Y, SCREEN_W, CONTENT_H, COL_BG);
 
         // Mode selector pills
@@ -15,32 +15,16 @@ public:
         _shortBtn = {114, CONTENT_Y + 8, 92, 26};
         _longBtn  = {216, CONTENT_Y + 8, 92, 26};
 
-        drawButton(tft, _workBtn, "Work 25", state.pomo.mode == PomoMode::WORK ? COL_RED : COL_SURFACE, COL_TEXT, 2);
+        drawButton(tft, _workBtn, "Work 25", state.pomo.mode == PomoMode::WORK ? COL_YELLOW : COL_SURFACE, state.pomo.mode == PomoMode::WORK ? COL_BG : COL_TEXT, 2);
         drawButton(tft, _shortBtn, "Break 5", state.pomo.mode == PomoMode::SHORT_BREAK ? COL_GREEN : COL_SURFACE, COL_TEXT, 2);
-        drawButton(tft, _longBtn, "Long 15", state.pomo.mode == PomoMode::LONG_BREAK ? COL_CODEX : COL_SURFACE, COL_TEXT, 2);
+        drawButton(tft, _longBtn, "Long 15", state.pomo.mode == PomoMode::LONG_BREAK ? COL_GREEN : COL_SURFACE, COL_TEXT, 2);
 
         // Big timer card
         Rect card = {12, CONTENT_Y + 42, SCREEN_W - 24, 88};
-        uint16_t accent = (state.pomo.mode == PomoMode::WORK) ? COL_RED : COL_GREEN;
+        uint16_t accent = (state.pomo.mode == PomoMode::WORK) ? COL_YELLOW : COL_CODEX;
         drawCard(tft, card, COL_SURFACE, accent);
 
-        tft.setTextColor(COL_TEXT, COL_SURFACE);
-        tft.setTextDatum(MC_DATUM);
-        tft.drawString(formatTimer(state.pomo.remainingSec), SCREEN_W / 2, card.y + 34, 7);
-        tft.setTextDatum(TL_DATUM);
-
-        // Progress bar
-        int barX = card.x + 16;
-        int barY = card.y + 70;
-        int barW = card.w - 32;
-        tft.fillRoundRect(barX, barY, barW, 8, 4, COL_SURFACE2);
-        float pct = (state.pomo.totalSec > 0)
-            ? (float)(state.pomo.totalSec - state.pomo.remainingSec) / (float)state.pomo.totalSec
-            : 0.0f;
-        int fillW = (int)(barW * constrain(pct, 0.0f, 1.0f));
-        if (fillW > 4) {
-            tft.fillRoundRect(barX, barY, fillW, 8, 4, accent);
-        }
+        drawTimer(tft, state);
 
         // Controls
         _startBtn = {12, CONTENT_Y + 138, 118, 38};
@@ -48,9 +32,16 @@ public:
         _skipBtn  = {228, CONTENT_Y + 138, 80, 38};
 
         drawButton(tft, _startBtn, state.pomo.running ? "Pause" : "Start",
-                   state.pomo.running ? COL_YELLOW : COL_GREEN, COL_BG, 2);
+                   state.pomo.running ? COL_YELLOW : COL_GREEN, state.pomo.running ? COL_BG : COL_TEXT, 2);
         drawButton(tft, _resetBtn, "Reset", COL_SURFACE2, COL_TEXT, 2);
         drawButton(tft, _skipBtn, "Skip (" + String(state.pomo.completedCount) + ")", COL_SURFACE2, COL_MUTED, 2);
+    }
+
+    void onTick(TFT_eSprite& tft, AppState& state, TransportManager&) override {
+        drawTimer(tft, state);
+        // Copy completed pixels; never expose the clear-and-draw sequence.
+        tft.pushSprite(28, CONTENT_Y + 52, 28, CONTENT_Y + 52, 264, 56);
+        tft.pushSprite(28, CONTENT_Y + 112, 28, CONTENT_Y + 112, 264, 8);
     }
 
     bool onTouch(int x, int y, AppState& state, TransportManager& transport) override {
@@ -113,5 +104,21 @@ public:
     }
 
 private:
+    void drawTimer(TFT_eSprite& tft, const AppState& state) {
+        tft.fillRect(28, CONTENT_Y + 52, 264, 56, COL_SURFACE);
+        drawTapeReel(tft, 50, CONTENT_Y + 76, 13, COL_BORDER);
+        drawTapeReel(tft, 270, CONTENT_Y + 76, 13, COL_BORDER);
+        tft.setTextColor(COL_TEXT, COL_SURFACE);
+        tft.setTextDatum(MC_DATUM);
+        tft.drawString(formatTimer(state.pomo.remainingSec), SCREEN_W / 2, CONTENT_Y + 76, 7);
+        tft.setTextDatum(TL_DATUM);
+        const int barW = 264;
+        float pct = state.pomo.totalSec > 0
+            ? (float)(state.pomo.totalSec - state.pomo.remainingSec) / state.pomo.totalSec : 0.0f;
+        int fillW = (int)(barW * constrain(pct, 0.0f, 1.0f));
+        uint16_t accent = state.pomo.mode == PomoMode::WORK ? COL_YELLOW : COL_CODEX;
+        drawSegmentMeter(tft, 28, CONTENT_Y + 112, barW, 8, fillW, accent);
+    }
+
     Rect _workBtn, _shortBtn, _longBtn, _startBtn, _resetBtn, _skipBtn;
 };

@@ -44,7 +44,20 @@ All messages are single-line UTF-8 JSON objects terminated by `\n`.
 {"type": "pomo_sync", "cmd": "start|pause|reset|skip"}
 ```
 
+### `ping` (firmware 1.0.1+)
+```json
+{"type":"ping"}
+```
+Requests a `hello` response to verify the attached firmware after opening USB.
+
 ## CYD -> Mac (`type`)
+
+### `state_ack` (firmware 1.0.1+)
+Sent after the device accepts a `state` update. An open USB port alone does not
+confirm protocol compatibility; this response confirms that an update was parsed.
+```json
+{"type":"state_ack","fw":"1.0.1","board":"ES3C28P-S3","claude_sessions":4,"codex_sessions":4,"macros":8}
+```
 
 ### `hello` (sent on connect / startup)
 ```json
@@ -60,3 +73,13 @@ All messages are single-line UTF-8 JSON objects terminated by `\n`.
 ```json
 {"type": "pomo_event", "state": "work|break|paused|done", "remaining": 1500, "completed": 2}
 ```
+
+### `pomo_status` (firmware 1.1.0+, authoritative timer telemetry)
+Emitted when mode, running status, remaining time, duration, or completed count
+changes, and after the device accepts a host state update. It is not a completion
+notification and should not trigger desktop alerts.
+```json
+{"type":"pomo_status","mode":"work","running":true,"remaining":1499,"total":1500,"completed":0}
+```
+Mode is `work`, `short_break`, or `long_break`. The companion displays this state;
+it does not run an independent countdown or overwrite it on reconnect.

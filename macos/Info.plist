@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleName</key><string>Desktop Productivity</string>
+    <key>CFBundleDisplayName</key><string>Desktop Productivity</string>
+    <key>CFBundleIdentifier</key><string>com.mattie02.desktop-productivity</string>
+    <key>CFBundleExecutable</key><string>DesktopProductivity</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Connect to your productivity display to sync sessions, macros, and the focus timer.</string>
+    <key>NSAppleEventsUsageDescription</key><string>Open Terminal sessions, run your configured shortcuts, and show timer notifications.</string>
+</dict></plist>
