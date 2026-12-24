@@ -8,7 +8,7 @@ def handle_pomo_event(msg: dict[str, Any]) -> None:
     completed = msg.get("completed", 0)
     if state == "done":
         title = "CYD Pomodoro"
-        body = f"Session complete! ({completed} done today)"
+        body = f"Timer phase complete! ({completed} focus sessions completed)"
         subprocess.Popen([
             "osascript",
             "-e",

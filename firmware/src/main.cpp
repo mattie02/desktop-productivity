@@ -17,6 +17,9 @@
 #include "ui_common.h"
 #include "page.h"
 #include "power.h"
+#include "battery.h"
+#include "sound.h"
+#include "timer_protocol.h"
 #include "pages/page_home.h"
 #include "pages/page_sessions.h"
 #include "pages/page_pomodoro.h"
@@ -32,10 +35,12 @@ XPT2046_Touchscreen ts(CYD_TOUCH_CS, CYD_TOUCH_IRQ);
 AppState appState;
 TransportManager transport;
 PowerManager power;
+BatteryMonitor battery;
 
 constexpr int PAGE_COUNT = 5;
 int activeTab = 0;
 unsigned long lastTouchMs = 0;
+bool wasScreenTouched = false;
 unsigned long ledOffAtMs = 0;
 
 void switchTab(int idx);
@@ -131,6 +136,27 @@ void parseAgentSummary(JsonObjectConst obj, AgentSummary& out) {
     out.activeCount = obj["active"] | 0;
     out.tokensToday = obj["tokens_today"] | 0;
     out.sessionCount = 0;
+    out.usage = PlanUsage{};
+    JsonObjectConst usage = obj["usage"].as<JsonObjectConst>();
+    out.usage.stale = usage["stale"] | false;
+    out.usage.checkedAt = usage["as_of_label"] | "";
+    out.usage.status = usage["status"] | "loading";
+    for (const char* key : {"primary", "secondary"}) {
+        JsonObjectConst window = usage[key].as<JsonObjectConst>();
+        int duration = window["window_minutes"] | 0;
+        int remaining = window["remaining_percent"].is<int>() ? window["remaining_percent"].as<int>() : -1;
+        if (remaining < 0 || remaining > 100) remaining = -1;
+        if (!(usage["available"] | false)) continue;
+        if (duration == 300) {
+            out.usage.fiveHourLeft = remaining;
+            out.usage.fiveHourReset = window["reset_label"] | "Unknown";
+            out.usage.available = true;
+        } else if (duration == 10080) {
+            out.usage.weeklyLeft = remaining;
+            out.usage.weeklyReset = window["reset_label"] | "Unknown";
+            out.usage.available = true;
+        }
+    }
     JsonArrayConst arr = obj["sessions"].as<JsonArrayConst>();
     if (!arr.isNull()) {
         for (JsonObjectConst s : arr) {
@@ -155,7 +181,46 @@ void sendTimerStatus() {
     doc["remaining"] = appState.pomo.remainingSec;
     doc["total"] = appState.pomo.totalSec;
     doc["completed"] = appState.pomo.completedCount;
+    doc["elapsed"] = appState.pomo.elapsed;
+    doc["phase"] = appState.pomo.phase;
+    doc["finished"] = appState.pomo.finished;
+    doc["alert"] = appState.timerAlert.active ? timerModeName(appState.timerAlert.mode) : "";
+    doc["alert_day"] = appState.timerAlert.dayEnded;
+    doc["alert_age"] = appState.timerAlert.active ? std::min(uint32_t(60), uint32_t(millis() - appState.timerAlert.started) / 1000) : 0;
+    writeTimerConfig(doc["config"].to<JsonObject>(), appState.pomo.config);
     transport.sendJson(doc);
+}
+
+void dismissTimerAlert() {
+    appState.timerAlert.dismiss();
+    DeviceAudio::stopCompletion();
+    appState.dirtyContent = true;
+}
+
+void playTimerAlert() {
+    DeviceAudio::play(appState.timerAlert.mode == PomoMode::WORK ? Sound::FocusEnd :
+                      appState.timerAlert.mode == PomoMode::SHORT_BREAK ? Sound::ShortBreakEnd : Sound::LongBreakEnd);
+}
+
+void syncAudioSettings() {
+    appState.audioSupported = DeviceAudio::ready();
+    appState.audioMuted = DeviceAudio::muted();
+    appState.audioVolume = DeviceAudio::volume();
+}
+
+void sendAudioStatus() {
+    syncAudioSettings();
+    JsonDocument status;
+    status["type"] = "audio_status";
+    status["supported"] = appState.audioSupported;
+    status["muted"] = appState.audioMuted;
+    status["volume"] = appState.audioVolume;
+    status["played"] = DeviceAudio::playedCount();
+    status["failures"] = DeviceAudio::failureCount();
+    status["last_cue"] = soundName(DeviceAudio::lastCue());
+    status["busy"] = DeviceAudio::busy();
+    status["amplifier_on"] = DeviceAudio::amplifierEnabled();
+    transport.sendJson(status);
 }
 
 void handleMessage(const JsonDocument& doc) {
@@ -197,10 +262,46 @@ void handleMessage(const JsonDocument& doc) {
         ack["claude_sessions"] = appState.claude.sessionCount;
         ack["codex_sessions"] = appState.codex.sessionCount;
         ack["macros"] = appState.macroCount;
+        ack["plan_usage"] = appState.codex.usage.available;
+        if (appState.codex.usage.fiveHourLeft >= 0) ack["plan_5h_left"] = appState.codex.usage.fiveHourLeft;
+        else ack["plan_5h_left"] = nullptr;
+        if (appState.codex.usage.weeklyLeft >= 0) ack["plan_week_left"] = appState.codex.usage.weeklyLeft;
+        else ack["plan_week_left"] = nullptr;
+        ack["claude_plan_usage"] = appState.claude.usage.available;
+        if (appState.claude.usage.fiveHourLeft >= 0) ack["claude_5h_left"] = appState.claude.usage.fiveHourLeft;
+        else ack["claude_5h_left"] = nullptr;
+        if (appState.claude.usage.weeklyLeft >= 0) ack["claude_week_left"] = appState.claude.usage.weeklyLeft;
+        else ack["claude_week_left"] = nullptr;
         transport.sendJson(ack);
         sendTimerStatus();
     } else if (strcmp(type, "ping") == 0) {
         transport.sendHello();
+    } else if (strcmp(type, "get_transport") == 0) {
+        transport.sendDiagnostics();
+    } else if (strcmp(type, "get_audio") == 0) {
+        sendAudioStatus();
+    } else if (strcmp(type, "set_audio") == 0) {
+        if (doc["volume"].is<int>()) DeviceAudio::setVolume(constrain(doc["volume"].as<int>(), 0, 100));
+        if (doc["muted"].is<bool>()) DeviceAudio::setMuted(doc["muted"].as<bool>());
+        sendAudioStatus();
+        appState.dirtyContent = true;
+    } else if (strcmp(type, "preview_audio") == 0) {
+        const char* cue = doc["cue"] | "";
+        for (unsigned i = 0; i < unsigned(Sound::Count); ++i) {
+            if (strcmp(cue, soundName(i)) == 0) { DeviceAudio::play(Sound(i)); break; }
+        }
+        sendAudioStatus();
+    } else if (strcmp(type, "get_battery") == 0) {
+        JsonDocument status;
+        status["type"] = "battery_status";
+        status["supported"] = appState.battery.supported;
+        status["volts"] = appState.battery.volts;
+        if (appState.battery.percent >= 0) status["percent"] = appState.battery.percent;
+        else status["percent"] = nullptr;
+        status["estimated"] = true;
+        status["charging"] = nullptr; // TP4054 CHRG is not connected to a GPIO.
+        status["usb_host_detected"] = appState.battery.usbHostDetected;
+        transport.sendJson(status);
     } else if (strcmp(type, "toast") == 0) {
         appState.toast.active = true;
         appState.toast.title = doc["title"] | "Notice";
@@ -211,42 +312,107 @@ void handleMessage(const JsonDocument& doc) {
         if (appState.toast.level == "error") flashLed(true, false, false, 1000);
         else if (appState.toast.level == "warn") flashLed(true, true, false, 1000);
         else flashLed(false, true, false, 600);
+        if (appState.toast.level == "error") DeviceAudio::play(Sound::Error);
+    } else if (strcmp(type, "pomo_config") == 0) {
+        Timer::Config config;
+        const char* error = nullptr;
+        if (appState.pomo.running) error = "Pause the timer before applying a plan";
+        else if (!parseTimerConfig(doc["config"].as<JsonObjectConst>(), config)) error = "Invalid timer plan";
+        else {
+            PomoState previous = appState.pomo;
+            appState.pomo.config = config;
+            Timer::reset(appState.pomo);
+            if (!power.saveTimer(appState)) { appState.pomo = previous; error = "Could not save timer plan"; }
+            else dismissTimerAlert();
+        }
+        JsonDocument result;
+        result["type"] = "pomo_config_status"; result["accepted"] = error == nullptr;
+        if (error) result["error"] = error;
+        writeTimerConfig(result["config"].to<JsonObject>(), appState.pomo.config);
+        transport.sendJson(result);
+        sendTimerStatus();
+        appState.dirtyHeader = true; appState.dirtyContent = true;
     } else if (strcmp(type, "pomo_sync") == 0) {
         const char* cmd = doc["cmd"] | "";
-        if (strcmp(cmd, "start") == 0) {
-            appState.pomo.running = true;
-            appState.pomo.lastTickMs = millis();
-        } else if (strcmp(cmd, "pause") == 0) {
-            appState.pomo.running = false;
-        } else if (strcmp(cmd, "reset") == 0) {
-            appState.pomo.running = false;
-            appState.pomo.remainingSec = appState.pomo.totalSec;
-        } else if (strcmp(cmd, "skip") == 0) {
-            PomodoroPage::advancePhase(appState, transport, false);
+        if (!strcmp(cmd, "start")) {
+            if (!appState.pomo.running) DeviceAudio::play(Sound::TimerStart);
+            Timer::start(appState.pomo, millis());
+        } else if (!strcmp(cmd, "pause")) appState.pomo.running = false;
+        else if (!strcmp(cmd, "stop")) { Timer::stop(appState.pomo); dismissTimerAlert(); }
+        else if (!strcmp(cmd, "reset")) { Timer::reset(appState.pomo); dismissTimerAlert(); }
+        else if (!strcmp(cmd, "skip")) { Timer::advance(appState.pomo, false); dismissTimerAlert(); }
+        else if (!strcmp(cmd, "dismiss")) dismissTimerAlert();
+        else if (!strcmp(cmd, "restore") && !appState.pomo.running) {
+            PomoState restored = appState.pomo;
+            if (!restoreTimerSnapshot(doc["timer"].as<JsonObjectConst>(), restored)) return;
+            appState.pomo = restored; appState.pomo.lastTickMs = millis(); dismissTimerAlert();
         }
-        appState.dirtyHeader = true;
-        appState.dirtyContent = true;
+        if (strcmp(cmd, "get")) power.saveTimer(appState);
+        sendTimerStatus();
+        appState.dirtyHeader = true; appState.dirtyContent = true;
     }
 }
 
 void switchTab(int idx) {
     if (idx < 0 || idx >= PAGE_COUNT || idx == activeTab) return;
     activeTab = idx;
+    DeviceAudio::play(Sound::Touch);
     pages[activeTab]->onEnter(appState);
     drawTabBar(canvas, tabTitles, PAGE_COUNT, activeTab);
     canvas.pushSprite(0, SCREEN_H - TABBAR_H, 0, SCREEN_H - TABBAR_H, SCREEN_W, TABBAR_H);
     appState.dirtyContent = true;
 }
 
+void handleScreenTouch(int x, int y) {
+    if (appState.sleepPrompt) {
+        if (power.touch(x, y, appState, tft, transport)) DeviceAudio::play(Sound::Touch);
+        return;
+    }
+    if (appState.timerAlert.active) {
+        if (Rect{36, 158, 248, 30}.contains(x, y)) { dismissTimerAlert(); sendTimerStatus(); }
+        return;
+    }
+    bool batteryHeader = appState.battery.supported && y < HEADER_H && x >= HEADER_BATTERY_X;
+    if (appState.batteryDetails) {
+        if (appState.audioSupported && Rect{34, 148, 252, 27}.contains(x, y)) {
+            if (x < 90) DeviceAudio::setVolume(appState.audioVolume >= 10 ? appState.audioVolume - 10 : 0);
+            else if (x < 148) DeviceAudio::setVolume(std::min(100, int(appState.audioVolume) + 10));
+            else DeviceAudio::setMuted(!appState.audioMuted);
+            syncAudioSettings();
+            DeviceAudio::play(Sound::Confirmation);
+            appState.dirtyContent = true;
+        } else if (batteryHeader || Rect{34, 182, 252, 22}.contains(x, y)) {
+            appState.batteryDetails = false;
+            appState.dirtyContent = true;
+            DeviceAudio::play(Sound::Touch);
+        }
+        return;
+    }
+    if (batteryHeader) {
+        appState.batteryDetails = true;
+        appState.dirtyContent = true;
+        DeviceAudio::play(Sound::Touch);
+    } else if (y >= SCREEN_H - TABBAR_H) {
+        switchTab(constrain(x / (SCREEN_W / PAGE_COUNT), 0, PAGE_COUNT - 1));
+    } else if (y >= CONTENT_Y) {
+        int previousTab = activeTab;
+        bool accepted = pages[activeTab]->onTouch(x, y, appState, transport);
+        // Tab navigation already played its cue in switchTab. Timer-start and
+        // confirmation cues take priority over this generic button feedback.
+        if (accepted && activeTab == previousTab) DeviceAudio::play(Sound::Touch);
+    }
+}
+
 void setup() {
     power.begin();
 #ifdef BOARD_ES3C28P
     Serial.setRxBufferSize(16384);
-    Serial.setTxBufferSize(1024);
-    // The onboard speaker amplifier is active LOW; keep it muted.
+    Serial.setTxTimeoutMs(0);
+    // The onboard speaker amplifier is active LOW; mute until audio is ready.
     digitalWrite(1, HIGH);
     pinMode(1, OUTPUT);
 #endif
+    Serial.setTxBufferSize(1024);
     Serial.begin(115200);
     delay(1200);
 
@@ -272,7 +438,7 @@ void setup() {
     tft.writedata(0x68);
 #endif
     tft.fillScreen(COL_BG);
-    canvas.setColorDepth(16);
+    canvas.setColorDepth(ESP.getPsramSize() > 0 ? 16 : 8);
     if (!canvas.createSprite(SCREEN_W, SCREEN_H)) {
         // A smaller framebuffer also supports the original ESP32 without PSRAM.
         canvas.setColorDepth(8);
@@ -304,6 +470,9 @@ void setup() {
 #endif
 
     appState.initDefaults();
+    DeviceAudio::begin();
+    syncAudioSettings();
+    battery.begin(appState);
     power.restoreTimer(appState);
     transport.begin(handleMessage);
     transport.sendHello();
@@ -317,6 +486,7 @@ void setup() {
     appState.dirtyContent = false;
 
     flashLed(false, false, true, 500);
+    DeviceAudio::play(Sound::Startup);
 }
 
 void loop() {
@@ -326,6 +496,7 @@ void loop() {
     bool bleNow = transport.isBleConnected();
     bool usbNow = transport.isUsbConnected();
     if (bleNow != appState.bleConnected || usbNow != appState.usbConnected) {
+        if (!(appState.bleConnected || appState.usbConnected) && (bleNow || usbNow)) DeviceAudio::play(Sound::Connected);
         appState.bleConnected = bleNow;
         appState.usbConnected = usbNow;
         appState.dirtyHeader = true;
@@ -333,23 +504,35 @@ void loop() {
 
     // Pomodoro 1-second tick
     unsigned long now = millis();
-    power.tick(appState);
-    if (appState.pomo.running && (now - appState.pomo.lastTickMs >= 1000)) {
-        appState.pomo.lastTickMs += 1000;
-        if (appState.pomo.remainingSec > 0) {
-            appState.pomo.remainingSec--;
-            appState.dirtyTimer = true;
-        }
-        if (appState.pomo.remainingSec <= 0) {
-            PomodoroPage::advancePhase(appState, transport, true);
-            appState.toast.active = true;
-            appState.toast.title = "Pomodoro";
-            appState.toast.body = (appState.pomo.mode == PomoMode::WORK) ? "Break over! Back to work" : "Work done! Take a break";
-            appState.toast.level = "ok";
-            appState.toast.expiresAtMs = now + 4000;
-            flashLed(false, true, false, 1500);
+    for (AgentSummary* agent : {&appState.claude, &appState.codex}) {
+        if (agent->usage.available && !agent->usage.stale && now - appState.lastSyncMs >= 120000) {
+            agent->usage.stale = true;
+            appState.dirtyContent = true;
         }
     }
+    battery.tick(appState, now);
+    power.tick(appState);
+    auto timerResult = Timer::tick(appState.pomo, now);
+    if (timerResult.changed) appState.dirtyTimer = true;
+    if (timerResult.ended) {
+        appState.timerAlert.begin(timerResult.endedMode, timerResult.dayEnded, now);
+        playTimerAlert();
+        transport.sendPomoEvent("done", appState.pomo.remainingSec, appState.pomo.completedCount);
+        appState.dirtyHeader = true; appState.dirtyContent = true;
+        flashLed(false, true, false, 1500);
+        power.saveTimer(appState);
+    }
+    if (appState.timerAlert.reminder(now)) playTimerAlert();
+    static unsigned lastAlertAge = 0;
+    unsigned alertAge = appState.timerAlert.active ? std::min(uint32_t(60), uint32_t(now - appState.timerAlert.started) / 1000) : 0;
+    if (alertAge != lastAlertAge) { appState.dirtyTimer = true; lastAlertAge = alertAge; }
+    static bool previousRunning = false;
+    static uint32_t lastCheckpoint = 0;
+    if (previousRunning != appState.pomo.running ||
+        (appState.pomo.config.daily && appState.pomo.running && now - lastCheckpoint >= 60000)) {
+        power.saveTimer(appState); lastCheckpoint = now;
+    }
+    previousRunning = appState.pomo.running;
 
     // Toast expiry
     if (appState.toast.active && now >= appState.toast.expiresAtMs) {
@@ -365,27 +548,19 @@ void loop() {
 
     // Touch handling
 #ifdef BOARD_ES3C28P
-    if (now - lastTouchMs > 220) {
-        int tx = 0;
-        int ty = 0;
-        bool touched = readFt6336Touch(tx, ty);
-        power.noteTouch(touched);
-        if (touched) {
-            lastTouchMs = now;
-            if (appState.sleepPrompt) {
-                power.touch(tx, ty, appState, tft, transport);
-            } else if (ty >= SCREEN_H - TABBAR_H) {
-                int tabIdx = tx / (SCREEN_W / PAGE_COUNT);
-                switchTab(constrain(tabIdx, 0, PAGE_COUNT - 1));
-            } else if (ty >= CONTENT_Y) {
-                pages[activeTab]->onTouch(tx, ty, appState, transport);
-            }
-        }
+    int tx = 0;
+    int ty = 0;
+    bool touched = readFt6336Touch(tx, ty);
+    power.noteTouch(touched);
+    if (touched && !wasScreenTouched && now - lastTouchMs > 150) {
+        lastTouchMs = now;
+        handleScreenTouch(tx, ty);
     }
+    wasScreenTouched = touched;
 #else
     bool touched = ts.tirqTouched() && ts.touched();
     power.noteTouch(touched);
-    if (touched && (now - lastTouchMs > 220)) {
+    if (touched && !wasScreenTouched && (now - lastTouchMs > 150)) {
         TS_Point p = ts.getPoint();
         int tx = map(p.x, TOUCH_MIN_X, TOUCH_MAX_X, 0, SCREEN_W);
         int ty = map(p.y, TOUCH_MIN_Y, TOUCH_MAX_Y, 0, SCREEN_H);
@@ -393,26 +568,23 @@ void loop() {
         ty = constrain(ty, 0, SCREEN_H - 1);
         lastTouchMs = now;
 
-        if (appState.sleepPrompt) {
-            power.touch(tx, ty, appState, tft, transport);
-        } else if (ty >= SCREEN_H - TABBAR_H) {
-            int tabIdx = tx / (SCREEN_W / PAGE_COUNT);
-            switchTab(constrain(tabIdx, 0, PAGE_COUNT - 1));
-        } else if (ty >= CONTENT_Y) {
-            pages[activeTab]->onTouch(tx, ty, appState, transport);
-        }
+        handleScreenTouch(tx, ty);
     }
+    wasScreenTouched = touched;
 #endif
 
     // The display owns the timer; publish its real state to the Mac UI.
     static bool publishedTimer = false;
     static PomoState lastPublishedTimer;
     const PomoState& pomo = appState.pomo;
-    if (!publishedTimer || pomo.mode != lastPublishedTimer.mode ||
+    static bool lastAlertActive = false;
+    static unsigned lastPublishedAlertAge = 0;
+    if (!publishedTimer || appState.timerAlert.active != lastAlertActive || alertAge != lastPublishedAlertAge || pomo.elapsed != lastPublishedTimer.elapsed || pomo.finished != lastPublishedTimer.finished || pomo.mode != lastPublishedTimer.mode ||
         pomo.running != lastPublishedTimer.running || pomo.remainingSec != lastPublishedTimer.remainingSec ||
         pomo.totalSec != lastPublishedTimer.totalSec || pomo.completedCount != lastPublishedTimer.completedCount) {
         sendTimerStatus();
         lastPublishedTimer = pomo;
+        lastAlertActive = appState.timerAlert.active; lastPublishedAlertAge = alertAge;
         publishedTimer = true;
     }
 
@@ -428,6 +600,10 @@ void loop() {
         pages[activeTab]->onDraw(canvas, appState);
         if (appState.sleepPrompt) {
             power.draw(canvas);
+        } else if (appState.timerAlert.active) {
+            drawTimerAlert(canvas, appState);
+        } else if (appState.batteryDetails) {
+            drawBatteryDetails(canvas, appState);
         } else if (appState.toast.active) {
             drawToast(canvas, appState.toast);
         }
@@ -437,9 +613,14 @@ void loop() {
     if (appState.dirtyTimer) {
         if (!redrewHeader) {
             drawHeaderTimer(canvas, appState);
-            canvas.pushSprite(184, 0, 184, 0, 65, HEADER_H - 1);
+            canvas.pushSprite(HEADER_TIMER_X, 0, HEADER_TIMER_X, 0, HEADER_TIMER_W, HEADER_H - 1);
         }
-        if (!redrewContent && !appState.sleepPrompt) pages[activeTab]->onTick(canvas, appState, transport);
+        if (!redrewContent && !appState.sleepPrompt) {
+            if (appState.timerAlert.active) {
+                drawTimerAlertProgress(canvas, appState);
+                canvas.pushSprite(32, 118, 32, 118, 256, 32);
+            } else if (!appState.batteryDetails) pages[activeTab]->onTick(canvas, appState, transport);
+        }
         appState.dirtyTimer = false;
     }
 

@@ -98,7 +98,7 @@ struct FocusDeck: View {
             HStack {
                 DeckLabel(text: "03 / FOCUS TRANSPORT", color: TapeTheme.cream)
                 Spacer()
-                DeckLabel(text: timer.map { $0.running ? "● RUNNING" : "Ⅱ PAUSED" } ?? "— STANDBY", color: TapeTheme.amber)
+                DeckLabel(text: timer.map { $0.finished == true ? "■ FINISHED" : $0.running ? "● RUNNING" : "Ⅱ PAUSED" } ?? "— STANDBY", color: TapeTheme.amber)
             }
             VStack(spacing: 14) {
                 DeckLabel(text: mode, color: TapeTheme.teal)
@@ -109,7 +109,10 @@ struct FocusDeck: View {
                             .font(.system(size: 54, weight: .medium, design: .monospaced))
                             .tracking(-3).monospacedDigit().foregroundStyle(TapeTheme.cream)
                             .minimumScaleFactor(0.6).lineLimit(1)
-                        DeckLabel(text: timer.map { "\($0.completed) WORK CYCLES COMPLETED" } ?? "TIMER LIVES ON YOUR DISPLAY")
+                        DeckLabel(text: timer.map { t in
+                            if let config = t.config, config.daily { return "DAY \(TimerPlan.hours(t.elapsed ?? 0)) / \(TimerPlan.hours(config.day_seconds)) · STEP \((t.phase ?? 0) + 1)" }
+                            return "\(t.completed) FOCUS SESSIONS COMPLETED"
+                        } ?? "TIMER LIVES ON YOUR DISPLAY")
                     }.frame(maxWidth: .infinity)
                     TapeReel()
                 }
@@ -132,11 +135,20 @@ struct FocusDeck: View {
             HStack(spacing: 8) {
                 control("play.fill", "Start", "start")
                 control("pause.fill", "Pause", "pause")
+                control("stop.fill", "Stop", "stop").disabled(timer?.config == nil)
                 control("backward.end.fill", "Reset", "reset")
                 control("forward.end.fill", "Skip", "skip")
                 Spacer(minLength: 0)
-                DeckLabel(text: "25 / 05 / 15 MIN")
+                DeckLabel(text: timer?.config.map { "\($0.focus / 60) / \($0.breaks.first.map { $0 / 60 } ?? 5) MIN" } ?? "TIMER")
             }.disabled(!model.connected)
+            if let timer, let alert = timer.alert, !alert.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    DeckLabel(text: timer.alert_day == true ? "DAY COMPLETE" : alert == "work" ? "FOCUS COMPLETE" : "BREAK COMPLETE", color: TapeTheme.amber)
+                    Text((timer.alert_age ?? 0) < 60 ? "Device sound reminders stop after one minute or when dismissed." : "Sound reminders finished. Dismiss when ready.")
+                        .font(.caption).foregroundStyle(TapeTheme.muted)
+                    Button("Dismiss alert") { model.send(["type": "pomo_sync", "cmd": "dismiss"]) }
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(TapeTheme.ink)
+            }
         }.padding(16).background(TapeTheme.panel)
             .overlay(Rectangle().stroke(TapeTheme.ink, lineWidth: 2))
     }

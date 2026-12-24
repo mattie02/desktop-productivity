@@ -6,12 +6,30 @@ A modular, expandable productivity dashboard for the **ESP32 Cheap Yellow Displa
 
 ## Features
 
+- **Claude & Codex Plan Allowance**: Reported 5-hour and weekly allowance remaining,
+  with reset times, in the Mac app and device Home/Codex views. Uses your
+  existing Codex sign-in for its minute-by-minute refresh. Claude uses its
+  documented status-line feed and saved `/usage` report. Both label stale or
+  unavailable data, separately from estimated local session tokens.
+
+- **Device Sounds (ES3C28P)**: Supplied touch, startup and timer-start cues,
+  with distinct endings for focus, short break and long break. Tap the battery
+  header for saved volume and mute controls.
+
+- **Battery Readout (ES3C28P)**: Estimated battery percentage in the header;
+  tap for voltage and power details. Charger status is unavailable on the stock
+  board; the USB icon indicates a detected host rather than active charging.
+
 - **Device Sleep**: Hold BOOT for two seconds, release it, and confirm Sleep.
   The display and Bluetooth switch off; press BOOT to wake with the timer paused.
 
 - **Home Dashboard**: Live overview of active Claude & Codex sessions, daily token counts, mini Pomodoro timer, and quick sync/macro shortcuts.
 - **Claude & Codex Session Managers**: Tracks local CLI sessions (`~/.claude`, `~/.codex`), token usage, and active status, with one-tap **Go** (focus terminal), **Stop** (send `SIGINT`), **+New** (launch session), and **Sync**.
-- **Pomodoro Timer**: Standalone or Mac-synced 25m Work / 5m Break / 15m Long Break timer with progress bar, completed counter, RGB LED alerts, and macOS desktop notifications.
+- **Pomodoro Plans**: 25/5, 30/5 and 60/20 presets, custom focus/six-break patterns,
+  and automatic daily plans configured in the Mac app. The default eight-hour
+  plan includes breaks and shortens its final phase to finish exactly on target.
+  Alerts remain until dismissed; device sounds repeat at 15, 30 and 45 seconds
+  after the initial cue, then stop after one minute.
 - **Customizable Macro Pad**: 8 configurable buttons (2x4 grid) supporting shell commands, macOS hotkeys, app launching, URLs, and macOS Shortcuts.
 
 ## Quick Start

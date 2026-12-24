@@ -6,6 +6,7 @@ import logging
 import sys
 
 from daemon import CompanionDaemon
+from timer_settings import validate_plan
 
 log = logging.getLogger("desktop")
 
@@ -27,7 +28,7 @@ class DesktopDaemon(CompanionDaemon):
             emit({"event": "error", "message": str(exc)})
 
     async def on_message(self, msg: dict) -> None:
-        if msg.get("type") in ("pomo_event", "pomo_status", "hello"):
+        if msg.get("type") in ("pomo_event", "pomo_status", "pomo_config_status", "hello"):
             emit({"event": "device", "message": msg})
         await super().on_message(msg)
 
@@ -46,9 +47,14 @@ class DesktopDaemon(CompanionDaemon):
                     elif command.get("type") == "pomo_sync":
                         if not self.transport.connected:
                             raise ValueError("Connect your display to control its timer")
-                        if command.get("cmd") not in {"start", "pause", "reset", "skip"}:
+                        if command.get("cmd") not in {"start", "pause", "stop", "reset", "skip", "dismiss", "get"}:
                             raise ValueError("Unknown timer command")
                         await self.transport.send(command)
+                    elif command.get("type") == "pomo_config":
+                        config = validate_plan(command.get("config"))
+                        if not self.transport.connected:
+                            raise ValueError("Connect your display to apply the timer plan")
+                        await self.transport.send({"type": "pomo_config", "config": config})
                     elif command.get("type") == "action":
                         await self.on_message(command)
                     else:
@@ -77,8 +83,20 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["auto", "ble", "usb"], default="auto")
     parser.add_argument("--port")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--claude-statusline", action="store_true")
+    parser.add_argument("--install-claude-statusline", action="store_true")
     options = parser.parse_args()
-    if options.self_test:
+    if options.claude_statusline:
+        from plugins.claude_plan_usage import statusline_main
+        statusline_main()
+    elif options.install_claude_statusline:
+        from plugins.claude_plan_usage import install_statusline
+        command = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            command.append(__file__)
+        command.append("--claude-statusline")
+        emit({"event": "claude_statusline_installed", "settings": install_statusline(command)})
+    elif options.self_test:
         # Exercise bundled imports and data without accessing Bluetooth or user files.
         from pathlib import Path
         defaults = json.loads(Path(__file__).with_name("macros.default.json").read_text())

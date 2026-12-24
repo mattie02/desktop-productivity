@@ -51,11 +51,12 @@ struct MenuContent: View {
 }
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "Overview", sessions = "Sessions", macros = "Macros", connection = "Connection", activity = "Activity"
+    case overview = "Overview", timerPlan = "Timer plan", sessions = "Sessions", macros = "Macros", connection = "Connection", activity = "Activity"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .overview: return "square.grid.2x2"
+        case .timerPlan: return "timer"
         case .sessions: return "terminal"
         case .macros: return "command.square"
         case .connection: return "antenna.radiowaves.left.and.right"
@@ -103,7 +104,7 @@ struct ContentView: View {
                 Text(model.connection).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(TapeTheme.muted).padding(.top, 8)
                 Rectangle().fill(TapeTheme.muted.opacity(0.3)).frame(height: 1).padding(.vertical, 16)
-                DeckLabel(text: "INTEL MAC / V0.2.0")
+                DeckLabel(text: "INTEL MAC / V0.5.0")
                 DeckLabel(text: "DESIGNED FOR FOCUS").padding(.top, 6)
             }.padding(.horizontal, 20).padding(.bottom, 22).frame(width: 212)
                 .background(TapeTheme.ink)
@@ -129,6 +130,7 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         switch selection ?? .overview {
                         case .overview: overview
+                        case .timerPlan: TimerPlanView(model: model)
                         case .sessions: sessions
                         case .macros: macros
                         case .connection: connection
@@ -150,8 +152,8 @@ struct ContentView: View {
                 .font(.system(size: 12, design: .monospaced)).foregroundStyle(TapeTheme.ink.opacity(0.65))
         }
         HStack(spacing: 16) {
-            summary("A / CLAUDE", agent: model.claude, color: TapeTheme.amber)
-            summary("B / CODEX", agent: model.codex, color: TapeTheme.teal)
+            planCard("A / CLAUDE PLAN", agent: model.claude, provider: "CLAUDE", color: TapeTheme.amber)
+            planCard("B / CODEX PLAN", agent: model.codex, provider: "CODEX", color: TapeTheme.teal)
         }
         FocusDeck(model: model)
         GroupBox {
@@ -165,8 +167,50 @@ struct ContentView: View {
                 Spacer()
             }.padding(10)
         }
-        Text("Token totals are estimates from local session data; they are not billing totals.")
+        Text("Claude updates from Claude Code activity; Codex refreshes every minute. Both show reported allowance remaining, separate from session tokens.")
             .font(.system(size: 10, design: .monospaced)).foregroundStyle(TapeTheme.ink.opacity(0.65))
+    }
+
+    private func planCard(_ title: String, agent: AgentSummary, provider: String, color: Color) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    DeckLabel(text: title, color: color)
+                    Spacer()
+                    Image(systemName: "gauge.with.dots.needle.50percent").foregroundStyle(color)
+                }
+                if !model.running {
+                    Text("Start the companion to read plan limits.")
+                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(TapeTheme.muted)
+                } else if let usage = agent.usage, usage.available {
+                    if let window = usage.primary { allowanceWindow(window, stale: usage.stale, color: color) }
+                    if let window = usage.secondary { allowanceWindow(window, stale: usage.stale, color: color) }
+                    Text((usage.plan?.uppercased() ?? provider) + " · " + usage.checkedLabel)
+                        .font(.system(size: 9, design: .monospaced)).foregroundStyle(usage.stale ? TapeTheme.amber : TapeTheme.muted)
+                } else {
+                    Text(agent.usage?.status == "unavailable" ? "Plan usage unavailable" : "Reading plan allowance…")
+                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                    Text(provider == "CLAUDE" ? "Open Claude Code and run /usage. New activity updates this meter." : "Uses your existing Codex sign-in. Keep Codex or ChatGPT installed and signed in.")
+                        .font(.caption).foregroundStyle(TapeTheme.muted)
+                }
+            }.frame(maxWidth: .infinity, minHeight: 130, alignment: .leading).padding(4)
+        }
+    }
+
+    private func allowanceWindow(_ window: UsageWindow, stale: Bool, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                DeckLabel(text: window.label)
+                Spacer()
+                Text(window.remaining_percent.map { "\($0)% LEFT" } ?? "AWAITING REFRESH")
+                    .font(.system(size: 19, weight: .medium, design: .monospaced))
+                    .foregroundStyle(stale ? TapeTheme.muted : color)
+            }
+            if let remaining = window.remaining_percent {
+                ProgressView(value: Double(remaining), total: 100).tint(stale ? TapeTheme.muted : color)
+            }
+            Text(window.resetLabel).font(.system(size: 9, design: .monospaced)).foregroundStyle(TapeTheme.muted)
+        }
     }
 
     private func summary(_ title: String, agent: AgentSummary, color: Color) -> some View {

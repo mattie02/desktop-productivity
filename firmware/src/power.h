@@ -6,6 +6,7 @@
 #include <driver/rtc_io.h>
 #include "ui_common.h"
 #include "transport.h"
+#include "sound.h"
 
 // Sleep is requested and confirmed on the device. Host commands cannot put it
 // to sleep. BOOT must be released first because it is the active-low wake pin.
@@ -31,12 +32,23 @@ public:
     void restoreTimer(AppState& state) {
         Preferences settings;
         if (!settings.begin("prod-power", true)) return;
+        Checkpoint checkpoint{};
+        if (settings.getBytesLength("timer2") == sizeof(checkpoint) &&
+            settings.getBytes("timer2", &checkpoint, sizeof(checkpoint)) == sizeof(checkpoint) &&
+            checkpoint.version == 2 && Timer::valid(checkpoint.timer)) {
+            state.pomo = checkpoint.timer;
+            state.pomo.running = false;
+            state.pomo.lastTickMs = millis();
+            settings.end();
+            return;
+        }
         SavedTimer saved{};
         if (settings.getBytesLength("timer") == sizeof(saved) &&
             settings.getBytes("timer", &saved, sizeof(saved)) == sizeof(saved) &&
             saved.version == 1 && saved.mode <= 2 && saved.total > 0 &&
             saved.total <= 7200 && saved.remaining <= saved.total && saved.completed <= 1000000) {
             state.pomo.mode = (PomoMode)saved.mode;
+            state.pomo.phase = saved.mode == 0 ? 0 : saved.mode == 1 ? 1 : 5;
             state.pomo.totalSec = saved.total;
             state.pomo.remainingSec = saved.remaining;
             state.pomo.completedCount = saved.completed;
@@ -44,6 +56,18 @@ public:
             Serial.println("[power] restored paused timer from sleep checkpoint");
         }
         settings.end();
+    }
+
+    bool saveTimer(const AppState& state) {
+        Checkpoint checkpoint{2, state.pomo};
+        checkpoint.timer.running = false;
+        checkpoint.timer.lastTickMs = 0;
+        if (!Timer::valid(checkpoint.timer)) return false;
+        Preferences settings;
+        if (!settings.begin("prod-power", false)) return false;
+        bool saved = settings.putBytes("timer2", &checkpoint, sizeof(checkpoint)) == sizeof(checkpoint);
+        settings.end();
+        return saved;
     }
 
     void tick(AppState& state) {
@@ -78,18 +102,22 @@ public:
         drawButton(canvas, _sleepButton, "Sleep", COL_GREEN, COL_TEXT, 2);
     }
 
-    void touch(int x, int y, AppState& state, TFT_eSPI& screen, TransportManager& transport) {
-        if (!_confirmArmed) return;
+    bool touch(int x, int y, AppState& state, TFT_eSPI& screen, TransportManager& transport) {
+        if (!_confirmArmed) return false;
         _confirmArmed = false;
         if (_cancelButton.contains(x, y)) {
             state.sleepPrompt = false;
             state.dirtyContent = true;
+            return true;
         } else if (_sleepButton.contains(x, y) && digitalRead(0) == HIGH) {
             sleep(state, screen, transport);
+            return true;
         }
+        return false;
     }
 
 private:
+    struct Checkpoint { uint32_t version; PomoState timer; };
     struct SavedTimer {
         uint32_t version, mode, total, remaining, completed;
     };
@@ -106,14 +134,7 @@ private:
     }
 
     void sleep(AppState& state, TFT_eSPI& screen, TransportManager& transport) {
-        SavedTimer saved{1, (uint32_t)state.pomo.mode, (uint32_t)state.pomo.totalSec,
-                         (uint32_t)state.pomo.remainingSec, (uint32_t)state.pomo.completedCount};
-        Preferences settings;
-        bool stored = settings.begin("prod-power", false);
-        if (stored) {
-            stored = settings.putBytes("timer", &saved, sizeof(saved)) == sizeof(saved);
-            settings.end();
-        }
+        bool stored = saveTimer(state);
         if (!stored || esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0) != ESP_OK) {
             state.sleepPrompt = false;
             state.toast = {true, "Sleep unavailable", "Could not save timer or enable wake", "error", millis() + 4000};
@@ -122,6 +143,7 @@ private:
         }
         state.pomo.running = false;
         transport.sendPomoEvent("paused", state.pomo.remainingSec, state.pomo.completedCount);
+        DeviceAudio::shutdown(); // Finish shutdown.mp3 before disabling BLE/LCD.
         Serial.println("[power] entering deep sleep; press BOOT to wake");
         Serial.flush();
         transport.end();

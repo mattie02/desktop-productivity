@@ -9,6 +9,7 @@ from typing import Any, Optional
 import psutil
 
 from .base import Plugin
+from .plan_usage import PlanUsageMonitor
 
 
 def _find_codex_pids() -> list[tuple[int, str]]:
@@ -18,7 +19,7 @@ def _find_codex_pids() -> list[tuple[int, str]]:
             cmdline = proc.info.get("cmdline") or []
             name = (proc.info.get("name") or "").lower()
             cmd_str = " ".join(cmdline).lower()
-            if "chatgpt.app" in cmd_str or "sparkle" in cmd_str:
+            if "chatgpt.app" in cmd_str or "sparkle" in cmd_str or "app-server" in cmdline:
                 continue
             if name == "codex" or (cmdline and os.path.basename(cmdline[0]) == "codex"):
                 results.append((proc.info["pid"], proc.info.get("cwd") or ""))
@@ -33,6 +34,7 @@ class CodexMonitor(Plugin):
     def __init__(self) -> None:
         self._db_path = os.path.expanduser("~/.codex/state_5.sqlite")
         self._last_pids: dict[str, int] = {}
+        self._plan_usage = PlanUsageMonitor()
 
     def collect(self) -> dict[str, Any]:
         pids = _find_codex_pids()
@@ -91,6 +93,7 @@ class CodexMonitor(Plugin):
             "active": active_count,
             "tokens_today": tokens_today,
             "sessions": sessions,
+            "usage": self._plan_usage.collect(),
         }
 
     def handle_action(self, cmd: str, item_id: str = "") -> Optional[dict[str, str]]:

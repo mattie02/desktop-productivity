@@ -10,6 +10,7 @@ from typing import Any, Optional
 import psutil
 
 from .base import Plugin
+from .claude_plan_usage import ClaudePlanUsageMonitor
 
 
 def _find_claude_pids() -> list[tuple[int, str]]:
@@ -78,6 +79,7 @@ class ClaudeMonitor(Plugin):
     def __init__(self) -> None:
         self._projects_dir = os.path.expanduser("~/.claude/projects")
         self._last_pids: dict[str, int] = {}
+        self._plan_usage = ClaudePlanUsageMonitor()
 
     def collect(self) -> dict[str, Any]:
         pids = _find_claude_pids()
@@ -124,6 +126,7 @@ class ClaudeMonitor(Plugin):
             "active": active_count,
             "tokens_today": tokens_today,
             "sessions": sessions,
+            "usage": self._plan_usage.collect(),
         }
 
     def handle_action(self, cmd: str, item_id: str = "") -> Optional[dict[str, str]]:

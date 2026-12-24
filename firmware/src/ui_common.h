@@ -67,6 +67,25 @@ inline void drawButton(TFT_eSprite& tft, Rect r, const String& label, uint16_t b
     tft.setTextDatum(TL_DATUM);
 }
 
+inline void drawTimerAlertProgress(TFT_eSprite& tft, const AppState& state) {
+    tft.fillRect(32, 118, 256, 32, COL_SURFACE2);
+    tft.setTextColor(COL_TEXT, COL_SURFACE2);
+    tft.drawString(state.pomo.finished ? "Timer stopped" : String(state.pomo.mode == PomoMode::WORK ? "Focus " : "Break ") + formatTimer(state.pomo.remainingSec) + (state.pomo.running ? " RUNNING" : " PAUSED"), 36, 118, 2);
+    unsigned age = std::min(uint32_t(60), uint32_t(millis() - state.timerAlert.started) / 1000);
+    tft.setTextColor(COL_MUTED, COL_SURFACE2);
+    tft.drawString(age < 60 ? "Reminders stop in " + String(60 - age) + "s" : "Reminders finished", 36, 140, 1);
+}
+
+inline void drawTimerAlert(TFT_eSprite& tft, const AppState& state) {
+    drawCard(tft, {16, 42, 288, 154}, COL_SURFACE2, COL_YELLOW);
+    tft.setTextColor(COL_YELLOW, COL_SURFACE2);
+    tft.drawString(state.timerAlert.dayEnded ? "DAY COMPLETE" : state.timerAlert.mode == PomoMode::WORK ? "FOCUS COMPLETE" : "BREAK COMPLETE", 36, 56, 2);
+    tft.setTextColor(COL_MUTED, COL_SURFACE2);
+    tft.drawString(state.pomo.running ? "Next phase continues behind this alert." : "Dismiss when ready to continue.", 36, 91, 1);
+    drawTimerAlertProgress(tft, state);
+    drawButton(tft, {36, 158, 248, 30}, "Dismiss", COL_GREEN, COL_TEXT, 2);
+}
+
 inline void drawTapeReel(TFT_eSprite& tft, int x, int y, int radius, uint16_t color) {
     tft.drawCircle(x, y, radius, color);
     tft.drawCircle(x, y, radius - 3, COL_BORDER);
@@ -87,12 +106,58 @@ inline void drawSegmentMeter(TFT_eSprite& tft, int x, int y, int width, int heig
 }
 
 inline void drawHeaderTimer(TFT_eSprite& tft, const AppState& state) {
-    tft.fillRect(184, 0, 65, HEADER_H - 1, COL_SURFACE2);
+    tft.fillRect(HEADER_TIMER_X, 0, HEADER_TIMER_W, HEADER_H - 1, COL_SURFACE2);
     if (state.pomo.running) {
         uint16_t pCol = (state.pomo.mode == PomoMode::WORK) ? COL_YELLOW : COL_CODEX;
         tft.setTextColor(pCol, COL_SURFACE2);
-        tft.drawString(formatTimer(state.pomo.remainingSec), 188, 5, 2);
+        tft.drawString(formatTimer(state.pomo.remainingSec), HEADER_TIMER_X + 4, 5, 2);
     }
+}
+
+inline void drawBattery(TFT_eSprite& tft, const BatteryState& battery) {
+    if (!battery.supported) return;
+    uint16_t color = battery.percent < 0 ? COL_MUTED : battery.percent <= 15 ? COL_YELLOW : COL_TEXT;
+    tft.drawFastVLine(HEADER_BATTERY_X - 2, 4, 15, COL_BORDER);
+    tft.drawRect(255, 8, 15, 9, color);
+    tft.fillRect(270, 10, 2, 5, color);
+    if (battery.percent >= 0) {
+        int filled = (battery.percent * 11 + 50) / 100;
+        if (filled > 0) tft.fillRect(257, 10, filled, 5, color);
+    }
+    tft.setTextColor(color, COL_SURFACE2);
+    String label = battery.percent >= 0 ? "~" + String(battery.percent) + "%" : "--%";
+    tft.drawString(label, 276, 9, 1);
+    if (battery.usbHostDetected) {
+        // Plug silhouette (not a charging bolt).
+        tft.fillRect(310, 9, 7, 6, COL_CODEX);
+        tft.drawFastVLine(311, 6, 3, COL_CODEX);
+        tft.drawFastVLine(315, 6, 3, COL_CODEX);
+        tft.drawFastVLine(313, 15, 4, COL_CODEX);
+    }
+}
+
+inline void drawBatteryDetails(TFT_eSprite& tft, const AppState& state) {
+    const BatteryState& battery = state.battery;
+    drawCard(tft, {20, 28, 280, 180}, COL_SURFACE2, COL_TEXT);
+    tft.setTextColor(COL_TEXT, COL_SURFACE2);
+    tft.drawString("POWER / SOUND", 34, 36, 2);
+    String percentage = battery.percent >= 0 ? "~" + String(battery.percent) + "%" : "Unknown";
+    tft.drawString(percentage, 34, 58, 4);
+    tft.setTextColor(COL_CODEX, COL_SURFACE2);
+    tft.drawString(String(battery.volts, 2) + " V", 174, 65, 2);
+    tft.setTextColor(COL_MUTED, COL_SURFACE2);
+    tft.drawString("Voltage estimate. Charger status not wired.", 34, 92, 1);
+    tft.setTextColor(COL_YELLOW, COL_SURFACE2);
+    tft.drawString("CHARGING: NOT AVAILABLE", 34, 106, 1);
+    tft.setTextColor(COL_MUTED, COL_SURFACE2);
+    tft.drawString(battery.usbHostDetected ? "USB HOST: DETECTED" : "USB HOST: NOT DETECTED", 34, 120, 1);
+    tft.drawString(state.audioSupported ? "SOUND / " + String(state.audioVolume) + "%" : "SOUND UNAVAILABLE", 34, 135, 1);
+    if (state.audioSupported) {
+        drawButton(tft, {34, 148, 50, 27}, "-", COL_SURFACE, COL_TEXT, 2);
+        drawButton(tft, {92, 148, 50, 27}, "+", COL_SURFACE, COL_TEXT, 2);
+        drawButton(tft, {150, 148, 136, 27}, state.audioMuted ? "Unmute" : "Mute", COL_SURFACE, COL_TEXT, 2);
+    }
+    drawButton(tft, {34, 182, 252, 22}, "Close", COL_GREEN, COL_TEXT, 2);
 }
 
 inline void drawHeader(TFT_eSprite& tft, const AppState& state) {
@@ -112,21 +177,22 @@ inline void drawHeader(TFT_eSprite& tft, const AppState& state) {
     }
     tft.fillCircle(12, HEADER_H / 2, 4, connCol);
     tft.setTextColor(COL_TEXT, COL_SURFACE2);
-    tft.drawString(connTxt, 21, 5, 2);
+    tft.drawString(connTxt, 21, 9, 1);
 
     // Mini Claude & Codex active badges
     char agentBuf[24];
-    snprintf(agentBuf, sizeof(agentBuf), "C:%d  X:%d", state.claude.activeCount, state.codex.activeCount);
+    snprintf(agentBuf, sizeof(agentBuf), "C:%d X:%d", state.claude.activeCount, state.codex.activeCount);
     tft.setTextColor(COL_MUTED, COL_SURFACE2);
-    tft.drawString(agentBuf, 82, 5, 2);
+    tft.drawString(agentBuf, 68, 9, 1);
 
     drawHeaderTimer(tft, state);
 
     // Time on right
     tft.setTextColor(COL_TEXT, COL_SURFACE2);
     tft.setTextDatum(MR_DATUM);
-    tft.drawString(state.timeStr, SCREEN_W - 8, HEADER_H / 2, 2);
+    tft.drawString(state.timeStr, state.battery.supported ? 245 : SCREEN_W - 8, HEADER_H / 2, 2);
     tft.setTextDatum(TL_DATUM);
+    drawBattery(tft, state.battery);
 }
 
 inline void drawTabBar(TFT_eSprite& tft, const char* titles[], int count, int activeIdx) {

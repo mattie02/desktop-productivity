@@ -12,7 +12,38 @@ struct AgentSummary: Decodable {
     let active: Int
     let tokens_today: Int
     let sessions: [AgentSession]
-    static let empty = AgentSummary(active: 0, tokens_today: 0, sessions: [])
+    let usage: PlanUsage?
+    static let empty = AgentSummary(active: 0, tokens_today: 0, sessions: [], usage: nil)
+}
+
+struct UsageWindow: Decodable {
+    let remaining_percent: Int?
+    let window_minutes: Int
+    let resets_at: Int?
+    var label: String {
+        window_minutes == 10080 ? "WEEKLY" : window_minutes % 60 == 0 ? "\(window_minutes / 60)-HOUR" : "\(window_minutes)-MIN"
+    }
+    var resetLabel: String {
+        guard let resets_at else { return "Reset time unavailable" }
+        let date = Date(timeIntervalSince1970: TimeInterval(resets_at))
+        return "Resets " + date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+}
+
+struct PlanUsage: Decodable {
+    let available: Bool
+    let stale: Bool
+    let status: String
+    let as_of: Int?
+    let plan: String?
+    let primary: UsageWindow?
+    let secondary: UsageWindow?
+    let source: String?
+    var checkedLabel: String {
+        guard let as_of else { return "Waiting for account data" }
+        let date = Date(timeIntervalSince1970: TimeInterval(as_of))
+        return (stale ? "STALE · " : source?.hasPrefix("claude") == true ? "REPORTED " : "UPDATED ") + date.formatted(.dateTime.hour().minute())
+    }
 }
 
 struct DashboardState: Decodable {
@@ -27,6 +58,13 @@ struct DeviceTimer: Decodable {
     let remaining: Int
     let total: Int
     let completed: Int
+    let elapsed: Int?
+    let phase: Int?
+    let finished: Bool?
+    let config: TimerPlan?
+    let alert: String?
+    let alert_day: Bool?
+    let alert_age: Int?
 }
 
 struct Macro: Codable, Identifiable, Equatable {
@@ -52,6 +90,7 @@ final class AppModel: ObservableObject {
     @Published var macros: [Macro] = []
     @Published var timerStatus = "Timer runs on your display"
     @Published var timer: DeviceTimer?
+    @Published var timerPlan = TimerPlan()
     @Published var mode: String = UserDefaults.standard.string(forKey: "connectionMode") ?? "auto" {
         didSet { UserDefaults.standard.set(mode, forKey: "connectionMode") }
     }
@@ -82,6 +121,8 @@ final class AppModel: ObservableObject {
         guard !didLaunch else { return }
         didLaunch = true
         loadMacros()
+        let planURL = configURL.deletingLastPathComponent().appendingPathComponent("timer.json")
+        if let data = try? Data(contentsOf: planURL), let plan = try? JSONDecoder().decode(TimerPlan.self, from: data), plan.valid { timerPlan = plan }
         if startOnLaunch && !CommandLine.arguments.contains("--smoke-test") { start() }
     }
 
@@ -200,7 +241,9 @@ final class AppModel: ObservableObject {
                 usb = event["usb"] as? Bool ?? false
             case "error": message = event["message"] as? String ?? "Companion error"
             case "device":
-                if let device = event["message"] as? [String: Any], device["type"] as? String == "pomo_status",
+                if let device = event["message"] as? [String: Any], device["type"] as? String == "pomo_config_status" {
+                    message = (device["accepted"] as? Bool == true) ? "Timer plan applied. Press Start to begin." : "Saved on Mac. " + (device["error"] as? String ?? "Device could not apply the plan.")
+                } else if let device = event["message"] as? [String: Any], device["type"] as? String == "pomo_status",
                    let data = try? JSONSerialization.data(withJSONObject: device),
                    let status = try? JSONDecoder().decode(DeviceTimer.self, from: data),
                    status.remaining >= 0, status.total > 0, status.remaining <= status.total, status.completed >= 0 {
@@ -230,6 +273,24 @@ final class AppModel: ObservableObject {
             macros = try JSONDecoder().decode([Macro].self, from: Data(contentsOf: url))
             savedMacros = macros
         } catch { message = "Could not load macros: \(error.localizedDescription)" }
+    }
+
+    func saveTimerPlan() -> Bool {
+        guard timerPlan.valid else { message = "Check the focus, six breaks and daily target durations."; return false }
+        do {
+            let url = configURL.deletingLastPathComponent().appendingPathComponent("timer.json")
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(timerPlan).write(to: url, options: .atomic)
+            message = "Timer plan saved on Mac. Apply it to update the display."
+            return true
+        } catch { message = "Could not save timer plan: \(error.localizedDescription)"; return false }
+    }
+
+    func applyTimerPlan() {
+        guard saveTimerPlan(), let data = try? JSONEncoder().encode(timerPlan),
+              let config = try? JSONSerialization.jsonObject(with: data) else { return }
+        send(["type": "pomo_config", "config": config])
     }
 
     func saveMacros() {

@@ -19,7 +19,19 @@ public:
         tft.setTextColor(_accent, COL_BG);
         tft.drawString(String(_title), 10, CONTENT_Y + 5, 2);
         tft.setTextColor(COL_MUTED, COL_BG);
-        tft.drawString(String(summary.activeCount) + " ACTIVE / " + formatTokens(summary.tokensToday) + " TOK", 10, CONTENT_Y + 26, 1);
+        bool showPlan = summary.usage.available;
+        if (showPlan) {
+            const PlanUsage& plan = summary.usage;
+            String five = plan.fiveHourLeft >= 0 ? String(plan.fiveHourLeft) + "%" : "--";
+            String week = plan.weeklyLeft >= 0 ? String(plan.weeklyLeft) + "%" : "--";
+            tft.setTextColor(plan.stale ? COL_MUTED : _accent, COL_BG);
+            tft.drawString("5H " + five + " LEFT / WK " + week + " LEFT", 10, CONTENT_Y + 26, 1);
+            tft.setTextColor(COL_MUTED, COL_BG);
+            tft.drawString("5H RESET " + plan.fiveHourReset, 10, CONTENT_Y + 38, 1);
+            tft.drawString("WK RESET " + plan.weeklyReset, 10, CONTENT_Y + 50, 1);
+        } else {
+            tft.drawString(String(summary.activeCount) + " ACTIVE / " + formatTokens(summary.tokensToday) + " TOK", 10, CONTENT_Y + 26, 1);
+        }
 
         _newBtn = {216, CONTENT_Y + 4, 48, 24};
         _syncBtn = {268, CONTENT_Y + 4, 44, 24};
@@ -27,18 +39,18 @@ public:
         drawButton(tft, _syncBtn, "Sync", COL_SURFACE2, COL_TEXT, 2);
 
         if (summary.sessionCount == 0) {
-            Rect emptyBox = {10, CONTENT_Y + 38, SCREEN_W - 20, 130};
+            Rect emptyBox = {10, CONTENT_Y + (showPlan ? 64 : 38), SCREEN_W - 20, showPlan ? 108 : 130};
             drawCard(tft, emptyBox);
             tft.setTextColor(COL_MUTED, COL_SURFACE);
             tft.setTextDatum(MC_DATUM);
-            tft.drawString("No recent sessions", SCREEN_W / 2, CONTENT_Y + 95, 2);
-            tft.drawString("Tap Sync or connect Mac", SCREEN_W / 2, CONTENT_Y + 115, 2);
+            tft.drawString("No recent sessions", SCREEN_W / 2, CONTENT_Y + (showPlan ? 112 : 95), 2);
+            tft.drawString("Tap Sync or connect Mac", SCREEN_W / 2, CONTENT_Y + (showPlan ? 132 : 115), 2);
             tft.setTextDatum(TL_DATUM);
             return;
         }
 
-        int visible = min(summary.sessionCount, 3);
-        int rowY = CONTENT_Y + 40;
+        int visible = min(summary.sessionCount, showPlan ? 2 : 3);
+        int rowY = CONTENT_Y + (showPlan ? 64 : 40);
         int rowH = 44;
         for (int i = 0; i < visible; i++) {
             const AgentSession& s = summary.sessions[i];
@@ -80,7 +92,7 @@ public:
         }
 
         const AgentSummary& summary = _isClaude ? state.claude : state.codex;
-        int visible = min(summary.sessionCount, 3);
+        int visible = min(summary.sessionCount, summary.usage.available ? 2 : 3);
         for (int i = 0; i < visible; i++) {
             if (_focusBtns[i].contains(x, y)) {
                 transport.sendAction(_targetKey, "focus", summary.sessions[i].id.c_str());

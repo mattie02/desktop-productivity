@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "timer_engine.h"
 
 constexpr int MAX_SESSIONS = 4;
 constexpr int MAX_MACROS = 8;
@@ -14,11 +15,23 @@ struct AgentSession {
     String extra;  // model or branch
 };
 
+struct PlanUsage {
+    bool available = false;
+    bool stale = false;
+    int fiveHourLeft = -1;
+    int weeklyLeft = -1;
+    String fiveHourReset;
+    String weeklyReset;
+    String checkedAt;
+    String status;
+};
+
 struct AgentSummary {
     int activeCount = 0;
     uint32_t tokensToday = 0;
     int sessionCount = 0;
     AgentSession sessions[MAX_SESSIONS];
+    PlanUsage usage;
 };
 
 struct MacroButton {
@@ -28,20 +41,7 @@ struct MacroButton {
     bool enabled = false;
 };
 
-enum class PomoMode : uint8_t {
-    WORK = 0,
-    SHORT_BREAK = 1,
-    LONG_BREAK = 2
-};
-
-struct PomoState {
-    PomoMode mode = PomoMode::WORK;
-    bool running = false;
-    int remainingSec = 25 * 60;
-    int totalSec = 25 * 60;
-    int completedCount = 0;
-    unsigned long lastTickMs = 0;
-};
+using PomoState = Timer::State;
 
 struct ToastState {
     bool active = false;
@@ -51,7 +51,17 @@ struct ToastState {
     unsigned long expiresAtMs = 0;
 };
 
+struct BatteryState {
+    bool supported = false;
+    float volts = 0;
+    int percent = -1;
+    bool usbHostDetected = false;
+};
+
 struct AppState {
+    bool audioSupported = false;
+    bool audioMuted = false;
+    uint8_t audioVolume = 40;
     bool bleConnected = false;
     bool usbConnected = false;
     String timeStr = "--:--";
@@ -64,12 +74,15 @@ struct AppState {
     int macroCount = 0;
 
     PomoState pomo;
+    Timer::Alert timerAlert;
     ToastState toast;
+    BatteryState battery;
 
     bool dirtyHeader = true;
     bool dirtyContent = true;
     bool dirtyTimer = false;
     bool sleepPrompt = false;
+    bool batteryDetails = false;
 
     void initDefaults() {
         const char* defaultLabels[4] = {"Terminal", "New Claude", "New Codex", "Lock Mac"};

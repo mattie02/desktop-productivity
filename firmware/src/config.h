@@ -3,7 +3,7 @@
 #include <Arduino.h>
 
 // Firmware metadata
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.5.0"
 #ifdef BOARD_ES3C28P
 #define BOARD_NAME "ES3C28P-S3"
 #else
@@ -23,6 +23,9 @@ constexpr int HEADER_H = 24;
 constexpr int TABBAR_H = 30;
 constexpr int CONTENT_Y = HEADER_H;
 constexpr int CONTENT_H = SCREEN_H - HEADER_H - TABBAR_H;
+constexpr int HEADER_TIMER_X = 124;
+constexpr int HEADER_TIMER_W = 65;
+constexpr int HEADER_BATTERY_X = 252;
 
 #ifdef BOARD_ES3C28P
 // Capacitive touch controller (FT6336G on I2C)
